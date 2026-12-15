@@ -24,7 +24,8 @@ HOME = Path(os.environ.get("HW_HOME", Path(__file__).resolve().parent))
 SERIAL = os.environ.get("ADB_SERIAL", "127.0.0.1:5555")
 ADB_TIMEOUT = 15
 # Final "spend money" buttons across apps. Plain taps on these are refused; only `pay` may press one.
-PAY_WORDS = re.compile(r"^\s*(pay now|pay\s*₹|place order|confirm order|slide to pay|swipe to pay)", re.I)
+# "Pay/Cash on delivery" too: selecting COD may itself place the order in some flows.
+PAY_WORDS = re.compile(r"^\s*(pay now|pay\s*₹|place order|confirm order|slide to pay|swipe to pay|(pay|cash) on delivery)", re.I)
 BOUNDS = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
 RUPEES = re.compile(r"₹\s*([\d,]+(?:\.\d+)?)")
 

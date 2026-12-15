@@ -9,13 +9,73 @@
     "firstcry": ""
   },
   "stores": {
-    "blinkit":   {"package": "com.grofers.customerapp",      "pay_button": "", "cod_marker": ""},
-    "zepto":     {"package": "com.zeptoconsumerapp",         "pay_button": "", "cod_marker": ""},
-    "instamart": {"package": "in.swiggy.android.instamart",  "pay_button": "", "cod_marker": ""},
-    "firstcry":  {"package": "fc.admin.fcexpressadmin",      "pay_button": "", "cod_marker": ""}
+    "blinkit": {
+      "package": "com.grofers.customerapp",
+      "pay_button": "",
+      "cod_marker": "",
+      "in_stock": "Add to cart",
+      "out_of_stock": "Out of stock|Coming soon|Notify me|In-stock tomorrow|Available tomorrow",
+      "settle_s": 6
+    },
+    "zepto": {
+      "package": "com.zeptoconsumerapp",
+      "pay_button": "",
+      "cod_marker": "",
+      "in_stock": "",
+      "out_of_stock": "",
+      "settle_s": 6
+    },
+    "instamart": {
+      "package": "in.swiggy.android.instamart",
+      "pay_button": "",
+      "cod_marker": "",
+      "in_stock": "",
+      "out_of_stock": "",
+      "settle_s": 6
+    },
+    "firstcry": {
+      "package": "fc.admin.fcexpressadmin",
+      "pay_button": "",
+      "cod_marker": "",
+      "in_stock": "",
+      "out_of_stock": "",
+      "settle_s": 6
+    }
   },
   "cars": [
-    {"id": "blinkit:1416802", "store": "blinkit", "name": "Hot Wheels '23 Ram 1500",
-     "url": "https://blinkit.com/prn/x/prid/1416802", "max_price": 750, "max_orders": 3}
-  ]
+    {
+      "id": "blinkit:1373839",
+      "store": "blinkit",
+      "name": "Hot Wheels 1995 Mazda RX-7 Die Cast Car",
+      "url": "https://blinkit.com/prn/x/prid/1373839",
+      "max_price": 750,
+      "max_orders": 1
+    },
+    {
+      "id": "blinkit:1454828",
+      "store": "blinkit",
+      "name": "Hot Wheels Fast & Furious Edition Toyota Supra Die Cast Car",
+      "url": "https://blinkit.com/prn/x/prid/1454828",
+      "max_price": 750,
+      "max_orders": 1
+    },
+    {
+      "id": "blinkit:1494279",
+      "store": "blinkit",
+      "name": "Hot Wheels '67 Pontiac Firebird 400 Die Cast Car",
+      "url": "https://blinkit.com/prn/x/prid/1494279",
+      "max_price": 350,
+      "max_orders": 1
+    },
+    {
+      "id": "blinkit:1494286",
+      "store": "blinkit",
+      "name": "Hot Wheels BMW M4 GT3 Die Cast Car",
+      "url": "https://blinkit.com/prn/x/prid/1494286",
+      "max_price": 350,
+      "max_orders": 1
+    }
+  ],
+  "round_s": 30,
+  "_cars_note": "Same id on two entries = one car listed twice by the store; they share max_orders. max_price = whole order total incl. fees."
 }

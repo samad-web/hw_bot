@@ -97,3 +97,9 @@ Live verification: four consecutive cycles, both cars correctly OUT_OF_STOCK, no
 - `pay <car>`: calibration, live flag, `state.can_order` (uncertain lock, per-car and total caps, spend), ₹ cap, address token, COD marker, single pay button; lock fsync'd before the tap. `done` records the order. `notify` -> Evolution GO.
 - `phone/config.example.json`; real `phone/config.json`, state, `.env` gitignored and kept on the phone only.
 - VPS bot stopped (restart=no); MEMORY no longer carries the Evolution key or street address.
+
+## 2026-12-15 — feat(phone-watcher): watch the car list on the phone, alert, hand restocks to the agent
+- `phone/watch.py`: plain-code stock check per car (exact title + store words), RESTOCK WhatsApp first, then `agy -p order_prompt.md`; status.json for the supervisor; `phone/paused` file pauses it.
+- Cars (Blinkit): 1995 Mazda RX-7 1373839, F&F Toyota Supra 1454828, '67 Pontiac Firebird 400 1494279, BMW M4 GT3 1494286. Ram 1500 dropped.
+- `phone/deploy.sh` + `phone/run.sh`: copy, wireless adb, stay awake, crash-restart loop. `phone/agy-settings.json`: agent may only run phonectl.
+- Guard: "Pay/Cash on delivery" options are pay buttons; the agent never picks a payment option. Blinkit stays uncalibrated, so the agent stops at checkout and asks for a hand payment.

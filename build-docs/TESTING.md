@@ -132,3 +132,12 @@ with a saved address exists, which is the expected pre-login state.
 - `tests/test_phonectl.py`: 27 tests, names map to AC1–AC7. **27 passed**, first run. Full suite **118 passed** (no regressions; `state.py` reused unchanged).
 - AC8 on the real phone (HomeDroid Alpine, adb 127.0.0.1:5555): `screen` on Blinkit home lists the header ("…, Chromepet"); `pay --dry-run` -> `REFUSED: store blinkit is not calibrated`; `tap "Place Order"` refused; `notify` delivered (rc 0).
 - Found: Blinkit's header alternates between the saved label line and the area line; the address token must be read off the **checkout** screen during calibration (F21).
+
+## F21 phone watcher + agent hand-off (2026-12-15)
+- `tests/test_watch.py`: 17 tests (AC1–AC7 + pause + shared cap). Full suite **137 passed**.
+- Bug found on the real phone: all four cars UNKNOWN. Root cause: Blinkit puts the title and "Out of stock" in content-desc, not text. Fixed in `classify` (reads both); regression test uses the real page shape.
+- Bug found: `deploy.sh` killed its own ssh shell (`pkill -f` matched the command line). Fixed with a pid file written by `phone/run.sh`.
+- Gap found (user stopped me at "Pay On Delivery"): plain taps on "Pay/Cash on delivery" were allowed, so selecting COD could place an order outside the guard. Fixed: those count as pay buttons; agent no longer selects a payment option. Tests added.
+- AC8 real phone: watcher running (crash-restart loop, pid file); every round all 4 cars OUT_OF_STOCK, ~40 s per round, no UNKNOWN/ERROR. Agent permissions verified in `-p`: phonectl allowed, `adb` and file writes refused.
+- NOT done (user: "be cautious"): Blinkit checkout calibration (`pay_button`, `cod_marker`). Until then `pay` refuses -> agent leaves the car in the cart at checkout and WhatsApps "pay by hand now". No agent dry run on a real checkout yet.
+- Manual walk (no order): cart -> "Choose address at next step" -> Home (Chromepet) -> "Select Payment Method" -> payment list shows "Bill total: ₹N", "Pay On Delivery" last. Cart emptied afterwards; verified empty.

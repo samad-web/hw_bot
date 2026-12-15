@@ -1,0 +1,6 @@
+{
+  "permissions": {
+    "allow": ["command(python3 /root/hw/phone/phonectl.py)"],
+    "deny": ["write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)", "command(adb)", "command(rm)", "command(sh)", "command(bash)", "command(python3 -c)", "command(cp)", "command(mv)", "command(sed)", "command(tee)", "command(echo)", "command(printf)", "command(cat)"]
+  }
+}

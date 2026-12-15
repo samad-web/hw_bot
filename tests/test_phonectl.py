@@ -84,7 +84,7 @@ def test_ac1_tap_index_beyond_last_screen_refuses(phone):
 
 
 # AC2
-@pytest.mark.parametrize("label", ["Place Order", "Pay Now", "Pay ₹219", "Slide to pay"])
+@pytest.mark.parametrize("label", ["Place Order", "Pay Now", "Pay ₹219", "Slide to pay", "Pay On Delivery", "Cash on Delivery"])
 def test_ac2_plain_tap_refuses_pay_buttons(phone, label):
     phone["xml"] = xml(node(label, bounds="[0,0][500,100]", clickable="true"))
     with pytest.raises(phonectl.Refused):
