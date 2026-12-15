@@ -38,3 +38,9 @@ The agent (D23) needs hands on the phone, and the one tap that spends money must
 6. `done` needs a matching in-flight car; it records the order and clears the lock.
 7. `notify` posts `{number, text}` with the `apikey` header; returns non-zero on failure.
 8. Real phone: `screen` on Blinkit home shows the address; `pay --dry-run` on a non-checkout screen refuses.
+
+## Update 2026-12-15 — Blinkit calibrated, guard tightened
+- Calibrated from a real checkout (no order): selecting "Pay on Delivery" (payment list, row with ›) only returns to checkout; bottom bar then reads `PAY USING` / `Pay on Delivery` / `₹N` / `TOTAL` / `Place Order`. Blinkit may add a FREE Zomato voucher ("Yay! Free gift added" -> "Great, Thanks!").
+- Store keys: `pay_button` `^Place Order$`, `cod_marker` `PAY USING\nPay on Delivery`, `total_pattern` `₹N\nTOTAL` (exactly one), `cod_select_safe` true (COD row tappable only in that store's package).
+- Guard: every tap re-dumps the screen and is refused inside a pay button's **clickable zone** (nearest clickable ancestor, capped at 40% of the screen), so text like "₹193" inside the Place Order button is covered; stale `tap <n>` is checked against the live screen. `pay` also requires the car's exact name on the checkout screen.
+- Total from `total_pattern`, not the largest ₹ on screen (recommendations at ₹399 would falsely exceed a ₹350 cap).

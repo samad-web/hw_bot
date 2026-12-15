@@ -141,3 +141,8 @@ with a saved address exists, which is the expected pre-login state.
 - AC8 real phone: watcher running (crash-restart loop, pid file); every round all 4 cars OUT_OF_STOCK, ~40 s per round, no UNKNOWN/ERROR. Agent permissions verified in `-p`: phonectl allowed, `adb` and file writes refused.
 - NOT done (user: "be cautious"): Blinkit checkout calibration (`pay_button`, `cod_marker`). Until then `pay` refuses -> agent leaves the car in the cart at checkout and WhatsApps "pay by hand now". No agent dry run on a real checkout yet.
 - Manual walk (no order): cart -> "Choose address at next step" -> Home (Chromepet) -> "Select Payment Method" -> payment list shows "Bill total: ₹N", "Pay On Delivery" last. Cart emptied afterwards; verified empty.
+
+## F20 update — Blinkit calibration + live (2026-12-15)
+- 145 passed (pytest -q). New: total_pattern beats recommendation ₹, over-cap/missing total/wrong car refused, tap inside the Place Order zone refused, stale index refused, COD row tappable only in a calibrated package.
+- Gaps found and fixed: plain tap on "Pay On Delivery" was unguarded (COD_WORDS); tap on the ₹ inside the Place Order button was unguarded (clickable zones, fresh dump per tap); largest ₹ on screen was a recommendation (total_pattern).
+- Real phone dry run: agent rc 0 in 168 s, DRY RUN at ₹263, notify sent, no lock, no order.

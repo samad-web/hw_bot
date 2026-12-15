@@ -34,7 +34,7 @@ def phone(tmp_path, monkeypatch):
         "addresses": {"blinkit": "Near Indus Auto"},
         "stores": {"blinkit": {"package": "com.grofers.customerapp",
                                "pay_button": "^Place Order$", "cod_marker": "Cash on Delivery"}},
-        "cars": [{"id": CAR, "store": "blinkit", "name": "Ram", "url": "u", "max_price": 750, "max_orders": 3}],
+        "cars": [{"id": CAR, "store": "blinkit", "name": "Hot Wheels '23 Ram 1500", "url": "u", "max_price": 750, "max_orders": 3}],
     }
     (tmp_path / "config.json").write_text(json.dumps(cfg))
     monkeypatch.setattr(phonectl, "HOME", tmp_path)
@@ -236,3 +236,89 @@ def test_ac7_notify_without_settings_fails(phone, monkeypatch):
 def test_main_returns_2_on_refusal(phone):
     phone["xml"] = CHECKOUT.replace("Cash on Delivery", "UPI")
     assert phonectl.main(["pay", CAR]) == 2
+
+
+# --- Blinkit calibration (2026-12-15): real checkout shape ---------------------------------------
+BLINKIT = {"package": "com.grofers.customerapp", "pay_button": "^Place Order$",
+           "cod_marker": "PAY USING\nPay on Delivery", "total_pattern": "₹\\s*([\\d,]+)\nTOTAL",
+           "cod_select_safe": True}
+BL_CHECKOUT = (
+    '<?xml version="1.0"?><hierarchy><node bounds="[0,0][1080,2400]" clickable="false" package="com.grofers.customerapp">'
+    '<node content-desc="Hot Wheels \'23 Ram 1500" text="" bounds="[288,742][808,832]" clickable="false" package="com.grofers.customerapp"/>'
+    '<node content-desc="King Krab Doll is available for ₹399, 1 pc" text="" bounds="[720,2036][1018,2100]" clickable="true" package="com.grofers.customerapp"/>'
+    '<node content-desc="29, Near Indus Auto, Chromepet, Chennai" text="" bounds="[126,2105][890,2142]" clickable="false" package="com.grofers.customerapp"/>'
+    '<node text="PAY USING" content-desc="" bounds="[102,2204][293,2242]" clickable="false" package="com.grofers.customerapp"/>'
+    '<node text="Pay on Delivery" content-desc="" bounds="[21,2253][399,2299]" clickable="false" package="com.grofers.customerapp"/>'
+    '<node text="" content-desc="" bounds="[420,2185][1059,2316]" clickable="true" package="com.grofers.customerapp">'
+    '<node text="₹193" content-desc="" bounds="[441,2206][521,2258]" clickable="false" package="com.grofers.customerapp"/>'
+    '<node text="TOTAL" content-desc="" bounds="[441,2258][534,2295]" clickable="false" package="com.grofers.customerapp"/>'
+    '<node text="Place Order" content-desc="" bounds="[542,2222][990,2280]" clickable="false" package="com.grofers.customerapp"/>'
+    '</node></node></hierarchy>')
+
+
+@pytest.fixture
+def blinkit(phone):
+    phone["cfg"]["stores"]["blinkit"] = BLINKIT
+    phone["cfg"]["addresses"]["blinkit"] = "Chromepet"
+    phone["cfg"]["cars"][0]["max_price"] = 350
+    save_cfg(phone)
+    phone["xml"] = BL_CHECKOUT
+    return phone
+
+
+def test_cal_total_line_used_not_recommendation_prices(blinkit):
+    # ₹399 doll on screen would exceed the ₹350 cap; the real TOTAL is ₹193.
+    phonectl.cmd_pay(CAR, dry_run=False)
+    assert taps(blinkit) == [("shell", "input", "tap", "766", "2251")]
+
+
+def test_cal_total_over_cap_refuses(blinkit):
+    blinkit["xml"] = BL_CHECKOUT.replace("₹193", "₹451")
+    refuses(blinkit, "above this car's cap")
+
+
+def test_cal_missing_total_refuses(blinkit):
+    blinkit["xml"] = BL_CHECKOUT.replace(">TOTAL<", ">SUM<").replace('text="TOTAL"', 'text="SUM"')
+    refuses(blinkit, "one order total")
+
+
+def test_cal_wrong_car_in_checkout_refuses(blinkit):
+    blinkit["xml"] = BL_CHECKOUT.replace("Hot Wheels \'23 Ram 1500", "Hot Wheels Quick Chat")
+    refuses(blinkit, "not on the checkout screen")
+
+
+def test_cal_tap_on_total_text_inside_place_order_button_refuses(blinkit):
+    with pytest.raises(phonectl.Refused):
+        phonectl.cmd_tapxy(480, 2230)  # on "₹193", inside the Place Order button
+    with pytest.raises(phonectl.Refused):
+        phonectl.cmd_tap("TOTAL")
+    assert taps(blinkit) == []
+
+
+def test_cal_stale_index_tap_checked_against_fresh_screen(blinkit):
+    (blinkit["dir"] / "screen.json").write_text(json.dumps([{"i": 0, "text": "Old", "desc": "", "x": 766, "y": 2251}]))
+    with pytest.raises(phonectl.Refused):
+        phonectl.cmd_tap("0")
+    assert taps(blinkit) == []
+
+
+def test_cal_cod_row_tappable_only_in_calibrated_store(blinkit):
+    row = ('<?xml version="1.0"?><hierarchy><node text="" content-desc="Pay on Delivery" bounds="[222,1992][522,2044]"'
+           ' clickable="true" package="{pkg}"/></hierarchy>')
+    blinkit["xml"] = row.format(pkg="com.grofers.customerapp")
+    phonectl.cmd_tap("Pay on Delivery")
+    assert len(taps(blinkit)) == 1
+    blinkit["xml"] = row.format(pkg="com.zeptoconsumerapp")
+    with pytest.raises(phonectl.Refused):
+        phonectl.cmd_tap("Pay on Delivery")
+    assert len(taps(blinkit)) == 1
+
+
+def test_cal_container_clickable_does_not_block_whole_screen(blinkit):
+    xml = ('<?xml version="1.0"?><hierarchy><node text="" content-desc="" bounds="[0,0][1080,2400]" clickable="true" package="p">'
+           '<node text="Add to cart" content-desc="" bounds="[739,2230][1054,2275]" clickable="false" package="p"/>'
+           '<node text="Place Order" content-desc="" bounds="[542,100][990,160]" clickable="false" package="p"/>'
+           '</node></hierarchy>')
+    blinkit["xml"] = xml
+    phonectl.cmd_tap("Add to cart")
+    assert len(taps(blinkit)) == 1

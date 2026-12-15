@@ -11,11 +11,13 @@
   "stores": {
     "blinkit": {
       "package": "com.grofers.customerapp",
-      "pay_button": "",
-      "cod_marker": "",
+      "pay_button": "^Place Order$",
+      "cod_marker": "PAY USING\nPay on Delivery",
       "in_stock": "Add to cart",
       "out_of_stock": "Out of stock|Coming soon|Notify me|In-stock tomorrow|Available tomorrow",
-      "settle_s": 6
+      "settle_s": 6,
+      "total_pattern": "₹\\s*([\\d,]+(?:\\.\\d+)?)\nTOTAL",
+      "cod_select_safe": true
     },
     "zepto": {
       "package": "com.zeptoconsumerapp",
@@ -23,7 +25,9 @@
       "cod_marker": "",
       "in_stock": "",
       "out_of_stock": "",
-      "settle_s": 6
+      "settle_s": 6,
+      "total_pattern": "",
+      "cod_select_safe": false
     },
     "instamart": {
       "package": "in.swiggy.android.instamart",
@@ -31,7 +35,9 @@
       "cod_marker": "",
       "in_stock": "",
       "out_of_stock": "",
-      "settle_s": 6
+      "settle_s": 6,
+      "total_pattern": "",
+      "cod_select_safe": false
     },
     "firstcry": {
       "package": "fc.admin.fcexpressadmin",
@@ -39,7 +45,9 @@
       "cod_marker": "",
       "in_stock": "",
       "out_of_stock": "",
-      "settle_s": 6
+      "settle_s": 6,
+      "total_pattern": "",
+      "cod_select_safe": false
     }
   },
   "cars": [

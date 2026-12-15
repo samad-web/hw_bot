@@ -103,3 +103,6 @@ Live verification: four consecutive cycles, both cars correctly OUT_OF_STOCK, no
 - Cars (Blinkit): 1995 Mazda RX-7 1373839, F&F Toyota Supra 1454828, '67 Pontiac Firebird 400 1494279, BMW M4 GT3 1494286. Ram 1500 dropped.
 - `phone/deploy.sh` + `phone/run.sh`: copy, wireless adb, stay awake, crash-restart loop. `phone/agy-settings.json`: agent may only run phonectl.
 - Guard: "Pay/Cash on delivery" options are pay buttons; the agent never picks a payment option. Blinkit stays uncalibrated, so the agent stops at checkout and asks for a hand payment.
+
+## 2026-12-15 — feat(phonectl): calibrated Blinkit COD checkout, guarded pay zones, live
+- Blinkit pay_button/cod_marker/total_pattern calibrated; COD row selectable only where calibrated; taps refused inside any pay button's zone; agent prompt now selects Pay on Delivery and calls the guarded `pay`. Dry run passed; phone config switched live.

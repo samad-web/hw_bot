@@ -24,8 +24,10 @@ HOME = Path(os.environ.get("HW_HOME", Path(__file__).resolve().parent))
 SERIAL = os.environ.get("ADB_SERIAL", "127.0.0.1:5555")
 ADB_TIMEOUT = 15
 # Final "spend money" buttons across apps. Plain taps on these are refused; only `pay` may press one.
-# "Pay/Cash on delivery" too: selecting COD may itself place the order in some flows.
-PAY_WORDS = re.compile(r"^\s*(pay now|pay\s*₹|place order|confirm order|slide to pay|swipe to pay|(pay|cash) on delivery)", re.I)
+PAY_WORDS = re.compile(r"^\s*(pay now|pay\s*₹|place order|confirm order|slide to pay|swipe to pay)", re.I)
+# Selecting COD may itself place the order in some apps: blocked unless the store is calibrated `cod_select_safe`.
+COD_WORDS = re.compile(r"^\s*(pay|cash) on delivery", re.I)
+MAX_ZONE_SHARE = 0.4  # a "clickable ancestor" bigger than this share of the screen is a container, not a button
 BOUNDS = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
 RUPEES = re.compile(r"₹\s*([\d,]+(?:\.\d+)?)")
 
@@ -67,18 +69,32 @@ def dump() -> str:
 
 
 def parse(xml: str) -> list[dict]:
-    """Visible elements that carry a label, with their tap centre."""
+    """Visible labelled elements with tap centre, app package, and `zone`: the clickable area a tap
+    on them actually presses (nearest clickable ancestor), so text inside a pay button is guarded too."""
     els: list[dict] = []
-    for n in ET.fromstring(xml).iter("node"):
-        text, desc = (n.get("text") or "").strip(), (n.get("content-desc") or "").strip()
+    root = ET.fromstring(xml)
+    screen = [0, 0, 1, 1]
+    for n in root.iter("node"):
         m = BOUNDS.fullmatch(n.get("bounds") or "")
-        if not (text or desc) or not m:
-            continue
-        x1, y1, x2, y2 = map(int, m.groups())
-        if x2 <= x1 or y2 <= y1:
-            continue
-        els.append({"i": len(els), "text": text, "desc": desc, "click": n.get("clickable") == "true",
-                    "box": [x1, y1, x2, y2], "x": (x1 + x2) // 2, "y": (y1 + y2) // 2})
+        if m:
+            b = list(map(int, m.groups()))
+            screen = [0, 0, max(screen[2], b[2]), max(screen[3], b[3])]
+    area = lambda b: (b[2] - b[0]) * (b[3] - b[1])
+
+    def walk(n: ET.Element, zone: list[int] | None) -> None:
+        m = BOUNDS.fullmatch(n.get("bounds") or "")
+        box = list(map(int, m.groups())) if m else None
+        if box and n.get("clickable") == "true" and area(box) <= MAX_ZONE_SHARE * area(screen):
+            zone = box
+        text, desc = (n.get("text") or "").strip(), (n.get("content-desc") or "").strip()
+        if (text or desc) and box and box[2] > box[0] and box[3] > box[1]:
+            els.append({"i": len(els), "text": text, "desc": desc, "click": n.get("clickable") == "true",
+                        "box": box, "zone": zone or box, "pkg": n.get("package") or "",
+                        "x": (box[0] + box[2]) // 2, "y": (box[1] + box[3]) // 2})
+        for c in n:
+            walk(c, zone)
+
+    walk(root, None)
     return els
 
 
@@ -96,12 +112,14 @@ def load_config() -> dict:
 
 def is_pay_button(e: dict, cfg: dict | None = None) -> bool:
     lab = label(e)
+    stores = (cfg or {}).get("stores", {}).values()
     if PAY_WORDS.search(e["text"]) or PAY_WORDS.search(e["desc"]):
         return True
-    for store in (cfg or {}).get("stores", {}).values():
-        if store.get("pay_button") and re.search(store["pay_button"], lab, re.I):
+    if COD_WORDS.search(e["text"]) or COD_WORDS.search(e["desc"]):
+        safe = any(st.get("cod_select_safe") and st.get("package") == e.get("pkg") for st in stores)
+        if not safe:
             return True
-    return False
+    return any(st.get("pay_button") and re.search(st["pay_button"], lab, re.I) for st in stores)
 
 
 def _config_or_none() -> dict | None:
@@ -111,10 +129,14 @@ def _config_or_none() -> dict | None:
         return None
 
 
-def tap_element(e: dict) -> None:
-    if is_pay_button(e, _config_or_none()):
-        raise Refused(f"'{label(e)}' is a pay button: only `phonectl pay <car_id>` may press it")
-    adb("shell", "input", "tap", str(e["x"]), str(e["y"]))
+def guarded_tap(x: int, y: int) -> None:
+    """Tap unless the point is inside a pay button's clickable area on the screen as it is NOW."""
+    cfg = _config_or_none()
+    for e in parse(dump()):
+        z = e["zone"]
+        if is_pay_button(e, cfg) and z[0] <= x <= z[2] and z[1] <= y <= z[3]:
+            raise Refused(f"that point is on the pay button '{label(e)}': only `phonectl pay <car_id>` may press it")
+    adb("shell", "input", "tap", str(x), str(y))
 
 
 def cmd_screen() -> list[dict]:
@@ -130,21 +152,16 @@ def cmd_tap(target: str) -> None:
         els = json.loads(paths()["screen"].read_text(encoding="utf-8"))
         if int(target) >= len(els):
             raise Refused(f"no element {target} on the last screen; run `screen` again")
-        tap_element(els[int(target)])
+        guarded_tap(els[int(target)]["x"], els[int(target)]["y"])
         return
     hits = [e for e in parse(dump()) if re.search(target, label(e), re.I)]
     if not hits:
         raise Refused(f"nothing on screen matches {target!r}")
-    tap_element(hits[0])
+    guarded_tap(hits[0]["x"], hits[0]["y"])
 
 
 def cmd_tapxy(x: int, y: int) -> None:
-    # The smallest labelled element under the point decides what is really being pressed.
-    under = [e for e in parse(dump()) if e["box"][0] <= x <= e["box"][2] and e["box"][1] <= y <= e["box"][3]]
-    under.sort(key=lambda e: (e["box"][2] - e["box"][0]) * (e["box"][3] - e["box"][1]))
-    if any(is_pay_button(e, _config_or_none()) for e in under):
-        raise Refused("that point is on a pay button: only `phonectl pay <car_id>` may press it")
-    adb("shell", "input", "tap", str(x), str(y))
+    guarded_tap(x, y)
 
 
 def cmd_type(text: str) -> None:
@@ -167,11 +184,19 @@ def check_pay(cfg: dict, car_id: str, els: list[dict]) -> dict:
     if not store.get("pay_button") or not store.get("cod_marker"):
         raise Refused(f"store {store_name} is not calibrated (pay_button / cod_marker empty)")
     txt = screen_text(els)
-    amounts = [float(a.replace(",", "")) for a in RUPEES.findall(txt)]
-    if not amounts:
-        raise Refused("no ₹ amount on screen: this is not a checkout screen")
-    # Largest ₹ on screen bounds the total from above: a banner can cause a refusal, never a pass.
-    total = max(amounts)
+    if not any(car["name"] in (e["text"], e["desc"]) for e in els):
+        raise Refused(f"'{car['name']}' is not on the checkout screen")
+    if store.get("total_pattern"):
+        found = re.findall(store["total_pattern"], txt)
+        if len(found) != 1:
+            raise Refused(f"expected one order total on screen, found {len(found)}")
+        total = float(found[0].replace(",", ""))
+    else:
+        amounts = [float(a.replace(",", "")) for a in RUPEES.findall(txt)]
+        if not amounts:
+            raise Refused("no ₹ amount on screen: this is not a checkout screen")
+        # Largest ₹ on screen bounds the total from above: a banner can cause a refusal, never a pass.
+        total = max(amounts)
     if total > float(car["max_price"]):
         raise Refused(f"amount on screen ₹{total:.0f} is above this car's cap ₹{car['max_price']}")
     st = state.load(paths()["state"])
