@@ -91,3 +91,9 @@ Live verification: four consecutive cycles, both cars correctly OUT_OF_STOCK, no
 - Web checkout with Cash on Delivery: Add -> /cart (foreign lines removed, 1 unit) -> Proceed To Pay -> payment iframe -> address re-verified -> COD -> lock -> Pay Now (visible, enabled).
 - Repeat orders: `max_orders` per product (Supra 3, Ram 3); the next order is placed once the previous is confirmed and the car is still in stock. `orders[prid]` is now a list (old single records migrate).
 - `--practice PRID`: full dry run, stops before Pay Now, empties the cart.
+
+## 2026-12-15 — feat(phonectl): agent hands on the phone + guarded pay tap
+- `phone/phonectl.py`: screen/tap/type/open/launch/scroll for the agent; plain taps refuse pay buttons.
+- `pay <car>`: calibration, live flag, `state.can_order` (uncertain lock, per-car and total caps, spend), ₹ cap, address token, COD marker, single pay button; lock fsync'd before the tap. `done` records the order. `notify` -> Evolution GO.
+- `phone/config.example.json`; real `phone/config.json`, state, `.env` gitignored and kept on the phone only.
+- VPS bot stopped (restart=no); MEMORY no longer carries the Evolution key or street address.

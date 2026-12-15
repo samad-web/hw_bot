@@ -1,0 +1,269 @@
+"""Phone control for the on-phone agent: read the screen, tap, type, and the guarded pay tap.
+
+Runs inside HomeDroid's Alpine (python3 + adb to 127.0.0.1:5555). The money tap exists only
+as `pay`, which checks the order lock, caps, address and COD in code before it taps (F20).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import state  # noqa: E402  (repo module: atomic state + single-order lock)
+from config import load_env_file  # noqa: E402
+
+HOME = Path(os.environ.get("HW_HOME", Path(__file__).resolve().parent))
+SERIAL = os.environ.get("ADB_SERIAL", "127.0.0.1:5555")
+ADB_TIMEOUT = 15
+# Final "spend money" buttons across apps. Plain taps on these are refused; only `pay` may press one.
+PAY_WORDS = re.compile(r"^\s*(pay now|pay\s*₹|place order|confirm order|slide to pay|swipe to pay)", re.I)
+BOUNDS = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
+RUPEES = re.compile(r"₹\s*([\d,]+(?:\.\d+)?)")
+
+
+class Refused(Exception):
+    """A guard said no. The message is the reason shown to the agent."""
+
+
+def paths() -> dict[str, Path]:
+    return {"config": HOME / "config.json", "state": HOME / "state.json",
+            "screen": HOME / "screen.json", "env": HOME / ".env"}
+
+
+def adb(*args: str, timeout: int = ADB_TIMEOUT) -> str:
+    """Run adb against the phone itself; reconnect once if this shell's adb server is fresh."""
+    for attempt in range(2):
+        r = subprocess.run(["adb", "-s", SERIAL, *args], capture_output=True, text=True, timeout=timeout)
+        if r.returncode == 0:
+            return r.stdout
+        err = (r.stderr or r.stdout).strip()
+        if attempt == 0 and ("not found" in err or "offline" in err):
+            subprocess.run(["adb", "connect", SERIAL], capture_output=True, text=True, timeout=timeout)
+            continue
+        raise RuntimeError(f"adb {' '.join(args)} failed: {err}")
+    raise RuntimeError("unreachable")
+
+
+def dump() -> str:
+    """Current screen as uiautomator XML. Retries once: dumps fail mid-animation."""
+    for attempt in range(2):
+        try:
+            adb("shell", "uiautomator", "dump", "/sdcard/hw.xml")
+            return adb("exec-out", "cat", "/sdcard/hw.xml")
+        except RuntimeError:
+            if attempt:
+                raise
+            time.sleep(1)
+    raise RuntimeError("unreachable")
+
+
+def parse(xml: str) -> list[dict]:
+    """Visible elements that carry a label, with their tap centre."""
+    els: list[dict] = []
+    for n in ET.fromstring(xml).iter("node"):
+        text, desc = (n.get("text") or "").strip(), (n.get("content-desc") or "").strip()
+        m = BOUNDS.fullmatch(n.get("bounds") or "")
+        if not (text or desc) or not m:
+            continue
+        x1, y1, x2, y2 = map(int, m.groups())
+        if x2 <= x1 or y2 <= y1:
+            continue
+        els.append({"i": len(els), "text": text, "desc": desc, "click": n.get("clickable") == "true",
+                    "box": [x1, y1, x2, y2], "x": (x1 + x2) // 2, "y": (y1 + y2) // 2})
+    return els
+
+
+def label(e: dict) -> str:
+    return " | ".join(p for p in (e["text"], e["desc"]) if p)
+
+
+def screen_text(els: list[dict]) -> str:
+    return "\n".join(label(e) for e in els)
+
+
+def load_config() -> dict:
+    return json.loads(paths()["config"].read_text(encoding="utf-8"))
+
+
+def is_pay_button(e: dict, cfg: dict | None = None) -> bool:
+    lab = label(e)
+    if PAY_WORDS.search(e["text"]) or PAY_WORDS.search(e["desc"]):
+        return True
+    for store in (cfg or {}).get("stores", {}).values():
+        if store.get("pay_button") and re.search(store["pay_button"], lab, re.I):
+            return True
+    return False
+
+
+def _config_or_none() -> dict | None:
+    try:
+        return load_config()
+    except (OSError, ValueError):
+        return None
+
+
+def tap_element(e: dict) -> None:
+    if is_pay_button(e, _config_or_none()):
+        raise Refused(f"'{label(e)}' is a pay button: only `phonectl pay <car_id>` may press it")
+    adb("shell", "input", "tap", str(e["x"]), str(e["y"]))
+
+
+def cmd_screen() -> list[dict]:
+    els = parse(dump())
+    paths()["screen"].write_text(json.dumps(els), encoding="utf-8")
+    for e in els:
+        print(f"[{e['i']}] {label(e)}{' *' if e['click'] else ''}")
+    return els
+
+
+def cmd_tap(target: str) -> None:
+    if target.isdigit():
+        els = json.loads(paths()["screen"].read_text(encoding="utf-8"))
+        if int(target) >= len(els):
+            raise Refused(f"no element {target} on the last screen; run `screen` again")
+        tap_element(els[int(target)])
+        return
+    hits = [e for e in parse(dump()) if re.search(target, label(e), re.I)]
+    if not hits:
+        raise Refused(f"nothing on screen matches {target!r}")
+    tap_element(hits[0])
+
+
+def cmd_tapxy(x: int, y: int) -> None:
+    # The smallest labelled element under the point decides what is really being pressed.
+    under = [e for e in parse(dump()) if e["box"][0] <= x <= e["box"][2] and e["box"][1] <= y <= e["box"][3]]
+    under.sort(key=lambda e: (e["box"][2] - e["box"][0]) * (e["box"][3] - e["box"][1]))
+    if any(is_pay_button(e, _config_or_none()) for e in under):
+        raise Refused("that point is on a pay button: only `phonectl pay <car_id>` may press it")
+    adb("shell", "input", "tap", str(x), str(y))
+
+
+def cmd_type(text: str) -> None:
+    # `input text` treats space as an argument break; %s is its escape for a space.
+    adb("shell", "input", "text", re.sub(r"([\\'\"`$&|;<>()])", r"\\\1", text).replace(" ", "%s"))
+
+
+def find_car(cfg: dict, car_id: str) -> dict:
+    for car in cfg.get("cars", []):
+        if car["id"] == car_id:
+            return car
+    raise Refused(f"unknown car {car_id!r}; it must be in config.json")
+
+
+def check_pay(cfg: dict, car_id: str, els: list[dict]) -> dict:
+    """Every condition for the money tap. Returns the one pay button, or raises Refused."""
+    car = find_car(cfg, car_id)
+    store_name = car["store"]
+    store = cfg.get("stores", {}).get(store_name) or {}
+    if not store.get("pay_button") or not store.get("cod_marker"):
+        raise Refused(f"store {store_name} is not calibrated (pay_button / cod_marker empty)")
+    txt = screen_text(els)
+    amounts = [float(a.replace(",", "")) for a in RUPEES.findall(txt)]
+    if not amounts:
+        raise Refused("no ₹ amount on screen: this is not a checkout screen")
+    # Largest ₹ on screen bounds the total from above: a banner can cause a refusal, never a pass.
+    total = max(amounts)
+    if total > float(car["max_price"]):
+        raise Refused(f"amount on screen ₹{total:.0f} is above this car's cap ₹{car['max_price']}")
+    st = state.load(paths()["state"])
+    ok, why = state.can_order(st, car_id, int(cfg["max_orders_total"]), float(cfg["max_total_spend_inr"]),
+                              total, int(car.get("max_orders", 1)))
+    if not ok:
+        raise Refused(why)
+    token = (cfg.get("addresses") or {}).get(store_name, "")
+    if not token or token.lower() not in txt.lower():
+        raise Refused(f"delivery address token for {store_name} is not on screen")
+    if not re.search(store["cod_marker"], txt, re.I):
+        raise Refused("Cash on Delivery is not shown as the payment method")
+    buttons = [e for e in els if re.search(store["pay_button"], label(e), re.I)]
+    if len(buttons) != 1:
+        raise Refused(f"expected exactly one pay button, found {len(buttons)}")
+    return {"button": buttons[0], "total": total, "state": st}
+
+
+def cmd_pay(car_id: str, dry_run: bool) -> None:
+    cfg = load_config()
+    checked = check_pay(cfg, car_id, parse(dump()))
+    if dry_run or not cfg.get("live", False):
+        print(f"DRY RUN: all checks passed for {car_id} at ₹{checked['total']:.0f}; not tapping")
+        return
+    # Lock on disk (fsync) BEFORE the tap: a crash after this blocks every order until a human checks.
+    state.save(checked["state"], paths()["state"], payment_attempt_started=car_id)
+    b = checked["button"]
+    adb("shell", "input", "tap", str(b["x"]), str(b["y"]))
+    print(f"PAY TAPPED for {car_id} at ₹{checked['total']:.0f}. Confirm the order screen, then run "
+          f"`phonectl done {car_id} <order_id> <amount>`.")
+
+
+def cmd_done(car_id: str, order_id: str, amount: float) -> None:
+    st = state.load(paths()["state"])
+    if st.get("payment_attempt_started") != car_id:
+        raise Refused(f"no payment in flight for {car_id} (in flight: {st.get('payment_attempt_started')})")
+    state.record_order(st, car_id, order_id, amount, paths()["state"])
+    print(f"recorded order {order_id} for {car_id}")
+
+
+def notify(text: str) -> None:
+    env = {**load_env_file(paths()["env"]), **os.environ}
+    base, key, to = (env.get(k, "") for k in ("EVOLUTION_BASE_URL", "EVOLUTION_APIKEY", "EVOLUTION_TO_NUMBER"))
+    if not (base and key and to):
+        raise RuntimeError("Evolution settings missing in .env")
+    body = json.dumps({"number": re.sub(r"\D", "", to), "text": text}).encode()
+    req = urllib.request.Request(base.rstrip("/") + "/send/text", data=body, method="POST",
+                                 headers={"apikey": key, "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        if r.status not in (200, 201):
+            raise RuntimeError(f"Evolution returned HTTP {r.status}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="phonectl", description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("screen")
+    sub.add_parser("tap").add_argument("target", help="element number from `screen`, or a regex")
+    p = sub.add_parser("tapxy"); p.add_argument("x", type=int); p.add_argument("y", type=int)
+    sub.add_parser("type").add_argument("text")
+    sub.add_parser("open").add_argument("url")
+    sub.add_parser("launch").add_argument("package")
+    for k in ("back", "home", "wake"):
+        sub.add_parser(k)
+    sub.add_parser("scroll").add_argument("direction", choices=["up", "down"])
+    p = sub.add_parser("pay"); p.add_argument("car_id"); p.add_argument("--dry-run", action="store_true")
+    p = sub.add_parser("done"); p.add_argument("car_id"); p.add_argument("order_id"); p.add_argument("amount", type=float)
+    sub.add_parser("notify").add_argument("text")
+    a = ap.parse_args(argv)
+    try:
+        if a.cmd == "screen": cmd_screen()
+        elif a.cmd == "tap": cmd_tap(a.target)
+        elif a.cmd == "tapxy": cmd_tapxy(a.x, a.y)
+        elif a.cmd == "type": cmd_type(a.text)
+        elif a.cmd == "open": adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", a.url)
+        elif a.cmd == "launch": adb("shell", "monkey", "-p", a.package, "-c", "android.intent.category.LAUNCHER", "1")
+        elif a.cmd == "back": adb("shell", "input", "keyevent", "BACK")
+        elif a.cmd == "home": adb("shell", "input", "keyevent", "HOME")
+        elif a.cmd == "wake": adb("shell", "input", "keyevent", "WAKEUP")
+        elif a.cmd == "scroll":
+            y1, y2 = ("1700", "700") if a.direction == "down" else ("700", "1700")
+            adb("shell", "input", "swipe", "540", y1, "540", y2, "300")
+        elif a.cmd == "pay": cmd_pay(a.car_id, a.dry_run)
+        elif a.cmd == "done": cmd_done(a.car_id, a.order_id, a.amount)
+        elif a.cmd == "notify": notify(a.text)
+    except Refused as e:
+        print(f"REFUSED: {e}")
+        return 2
+    except (RuntimeError, subprocess.TimeoutExpired, OSError, ValueError, KeyError) as e:
+        print(f"ERROR: {e}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

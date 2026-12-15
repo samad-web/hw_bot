@@ -127,3 +127,8 @@ with a saved address exists, which is the expected pre-login state.
   5. Pay Now matched 11, then 2 (hidden copy) -> `Zpayments__Button ... :visible` = 1; must be enabled after COD.
   Final: PRACTICE PASSED (cart Rs 185, address verified, COD selected, Pay Now enabled, not clicked, cart emptied).
 - NOT verified: post-Pay confirmation (no real order placed, user's choice). Failure mode is safe: lock stays, bot stops ordering and alerts.
+
+## F20 phonectl + pay guard (2026-12-15)
+- `tests/test_phonectl.py`: 27 tests, names map to AC1–AC7. **27 passed**, first run. Full suite **118 passed** (no regressions; `state.py` reused unchanged).
+- AC8 on the real phone (HomeDroid Alpine, adb 127.0.0.1:5555): `screen` on Blinkit home lists the header ("…, Chromepet"); `pay --dry-run` -> `REFUSED: store blinkit is not calibrated`; `tap "Place Order"` refused; `notify` delivered (rc 0).
+- Found: Blinkit's header alternates between the saved label line and the area line; the address token must be read off the **checkout** screen during calibration (F21).

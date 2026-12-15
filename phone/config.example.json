@@ -1,0 +1,21 @@
+{
+  "live": false,
+  "max_orders_total": 6,
+  "max_total_spend_inr": 3000,
+  "addresses": {
+    "blinkit": "<text from the app's address header>",
+    "zepto": "<area name from the app's address header>",
+    "instamart": "",
+    "firstcry": ""
+  },
+  "stores": {
+    "blinkit":   {"package": "com.grofers.customerapp",      "pay_button": "", "cod_marker": ""},
+    "zepto":     {"package": "com.zeptoconsumerapp",         "pay_button": "", "cod_marker": ""},
+    "instamart": {"package": "in.swiggy.android.instamart",  "pay_button": "", "cod_marker": ""},
+    "firstcry":  {"package": "fc.admin.fcexpressadmin",      "pay_button": "", "cod_marker": ""}
+  },
+  "cars": [
+    {"id": "blinkit:1416802", "store": "blinkit", "name": "Hot Wheels '23 Ram 1500",
+     "url": "https://blinkit.com/prn/x/prid/1416802", "max_price": 750, "max_orders": 3}
+  ]
+}

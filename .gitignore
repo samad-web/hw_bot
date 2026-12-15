@@ -27,3 +27,9 @@ profile-docker/
 
 # appium app-capture dumps (UI XML + screenshots of the live app)
 logs/app_capture/
+
+# phone runtime: real address tokens, lock state, last screen, Evolution keys
+phone/config.json
+phone/state.json*
+phone/screen.json
+phone/.env
