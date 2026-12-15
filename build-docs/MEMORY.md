@@ -129,3 +129,4 @@ Extracted Blinkit.apk (user-supplied, their own account). Findings:
 - Found: Supra + RX-7 pages said "In-stock from 12 AM" on 2026-12-16 00:05. That wording read as UNKNOWN; now out of stock.
 - Research: no published Blinkit rate limit or bot block found (Reddit/web, 2026-12-16). The real limits seen: per-item quantity = stock left, COD night window.
 - 2026-12-16 user changed limits: Supra (priority 1) and M4 (priority 2) maximum = 10 orders x up to 5; RX-7 ONE car only (1 order, qty 1); Firebird ONE (the STH hope). Applied live on the phone.
+- 2026-12-16 user updated the Blinkit Home address (new street, confirmed correct) and set its receiver phone to the brother's number. Area token "Chromepet" unchanged; Home is the only Chromepet address. Full address stays off this public repo.
