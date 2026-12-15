@@ -122,7 +122,7 @@ Extracted Blinkit.apk (user-supplied, their own account). Findings:
 ## 2026-12-16 — Max orders (user, while away: "do not depend on me")
 - Supra + RX-7 priority 1, M4 priority 2: up to 10 orders each, up to 5 per order (the app caps at stock "N left"). Global caps 31 orders / ₹20,000 (my pick for "maximum"; lower it in phone config.json if needed).
 - Firebird: one order of one, ever. STH cannot be verified from a Blinkit listing (stock photos, same SKU), so it is a single blind buy.
-- Brother gets ORDERED messages via `EVOLUTION_ORDER_CC` in the phone .env. Number NOT given yet.
+- Alerts: Evolution sends from the user's own WhatsApp (instance "Abdul Samad") to EVOLUTION_TO_NUMBER, which is the BROTHER's number. User chose (2026-12-16): brother gets every alert, nothing to the user. Keep EVOLUTION_ORDER_CC empty, or he gets ORDERED twice.
 - One phone = one checkout at a time; "parallel" is done as: max quantity per order + immediate re-check in priority order (~30 s per order in code vs 168 s for the agent).
 - Changed: an unconfirmed pay tap now counts as ordered instead of stopping all ordering (user unavailable; COD means no money moved upfront; counting prevents a duplicate).
 - Found: Blinkit has NO COD 00:00-06:00 ("Cash on delivery is not available between 12:00 AM and 6:00 AM"). At night the bot carts the car and alerts; orders at 06:00. Paying at night would need Blinkit Money (prepaid, user decision; D29 says COD only).
