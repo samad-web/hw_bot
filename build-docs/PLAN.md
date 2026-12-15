@@ -127,3 +127,47 @@ logs/                  bot.log, capture/
 | F17 | Car-list web editor (tailnet only), built 2026-11-14 at user request; covers F15's config part | `17-watchlist-web.md` |
 
 F13 gates everything: a store that fails it is dropped or made alert-only before any code. Then F14 → F15 → F16, one store at a time, each committed separately: alert-only, then dry run, then live.
+
+## 8. Phase 3: everything on the phone, agent orders, Chennai (PROPOSED 2026-12-15, awaiting approval)
+
+**Found 2026-12-15**
+- VPS bot blind since ~12-09 (phone reset, tailnet node gone, outages log-only).
+- Phone = CMF Phone 1 (A015, Android 16, 5.3 GB RAM) running **HomeDroid**: Alpine 3.24 in proot, sshd :8022, cloudflared, Caddy, AdGuard, Home Assistant. No Google account, no store apps.
+- Done today: SSH key `hw-bot-laptop` added; Alpine has `adb`, `curl`, `bash`, `python3`, `agy` 1.5.31 (runs). Alpine `adb` -> `127.0.0.1:5555` works once the phone's "Allow debugging" prompt is accepted.
+
+**User decisions (MEMORY 12-15):** all on the phone, nothing on the VPS; agent orders; Evolution reused; outage reports via the agent only; Chennai address.
+
+| # | Decision | Why |
+|---|---|---|
+| D21 | Every store, **Blinkit included**, is driven as an Android app over local adb (`127.0.0.1:5555`) from Alpine. Web/Playwright path retired. | Nothing on the VPS; Chromium in proot is heavier than the real app, and the app has COD + wallet. |
+| D22 | **Watcher = plain code** (`phone_watch.py`, stdlib): per car, deep link -> `uiautomator dump` -> text rules -> IN_STOCK / OUT / UNKNOWN. No LLM per check. | Agent per check = seconds + quota every 20 s; plain code costs nothing. |
+| D23 | **Agent (`agy -p`) places the order** when the watcher sees IN_STOCK, and handles UNKNOWN screens. | User choice. Risk logged: seconds per step; restocks last minutes. |
+| D24 | Agent's only tools: `phonectl` (open/dump/tap/type/back) + `notify`. The final pay tap exists **only** as `phonectl pay`, which first runs the guard: order lock (atomic file), per-car `max_orders`, price cap, COD selected, Chennai address token on screen. Raw `adb` denied in agy settings. | A wrong tap spends money; the guard is code, not a prompt. |
+| D25 | `agy` signed in on the phone by its own Google sign-in (not the laptop's token). | Supported path. Pending: user signs in. |
+| D26 | `notify` = curl to the existing Evolution instance; apikey in a 600 file. | Already connected. |
+| D27 | Supervisor: every 15 min `agy -p` reads `status.json` (last good check per car, errors, lock) and WhatsApps only what matters + one daily summary. | User: outages reported via the agent. |
+| D28 | Processes kept alive by a detached proot (no `--kill-on-exit`) + restart-on-boot via HomeDroid's boot hook (spike). | HomeDroid's own proot kills children on exit. |
+| D29 | Payment COD (D17 unchanged). Blinkit Money wallet allowed only if user says so. | No PIN/OTP automation. |
+
+**Risks**
+| Risk | Mitigation |
+|---|---|
+| Phone dies / Wi-Fi down -> nothing on the phone can report it | Recommend free external dead-man ping (healthchecks.io via `HEALTHCHECK_URL`). User's call. |
+| Public cloudflared tunnel to Caddy on a phone that will hold logged-in shopping apps + adb + agent | Check tunnel target before store logins; restrict or require auth. |
+| Wireless adb (5555) resets on reboot | Accepted 11-14 (D16): one human step after reboot; supervisor reports it. |
+| Play Integrity needs Play-installed apps | Install from Play Store under the user's Google account, never sideload. |
+| One screen: watcher and agent collide | Single lock file `phone.lock`; watcher pauses while the agent holds it. |
+| RAM (HA + AdGuard + agent) | `agy` runs per event, not as a daemon. |
+
+**User steps (blocking)**
+1. Tap **Allow** (+ Always allow) on the phone's debugging prompt.
+2. Add a Google account on the phone; finish the Antigravity sign-in page open in Chrome.
+3. Install + log in (OTP): Blinkit, Zepto, Swiggy (Instamart), FirstCry; set the **Chennai** address in each.
+4. Send the car list (or paste it into the F17 format) when ready.
+
+**Build order** (each: doc -> tests -> local run -> commit)
+1. F20 `phonectl` + guard (lock, caps, COD, address) — tests first.
+2. F21 `phone_watch.py` for Blinkit app (share-link deep links) -> alert-only -> agent order dry run (stops at guard) -> live.
+3. F22 supervisor cron + `notify`.
+4. Zepto, Instamart, FirstCry adapters (F13–F16 rules), one at a time.
+5. VPS containers stopped (restart=no); removed only on user request.

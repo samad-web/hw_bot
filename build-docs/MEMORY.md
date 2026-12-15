@@ -9,7 +9,7 @@
   - Host: `https://chat.sirahagents.com` (Manager UI at `/manager`)
   - Server is **Evolution GO** engine.
   - Instance name: `Samad` (User: Abdul Samad M, JID: `917806966124`).
-  - Auth: instance token `409fca14-d122-479f-a4b9-50b6653efcc3` passed in `apikey` header.
+  - Auth: instance token from `.env` (`EVOLUTION_APIKEY`) in the `apikey` header. It was committed to this PUBLIC repo (f780d64..2026-12-15): rotate it.
   - Endpoints: status at `GET /instance/status` (tested: `{"Connected": true, "LoggedIn": true}`), text send route is `POST /send/text` with `{"number": ..., "text": ...}`.
   - `notifier.py` supports both Evolution GO (`/send/text`) and Evolution Node (`/message/sendText/{instance}`).
 - **2026-11-07 — Selectors live only in `config.yaml`.** No CSS string in any module. A Blinkit UI change must be a config edit.
@@ -98,3 +98,17 @@ Extracted Blinkit.apk (user-supplied, their own account). Findings:
 - **Guarded by two walls:** (1) HMAC request signing (x-sig; `hmac`/`signature` classes, 33/62 refs) and (2) **Google Play Integrity attestation** (full IntegrityManager/IntegrityTokenRequest stack in dex). No native .so — signing is in Java/Kotlin dex.
 - **Verdict:** direct Python calls to /v3/cart/orders/ are NOT realistically achievable. HMAC signing is crackable with effort; Play Integrity is a device-attestation wall designed to be unforgeable from a script. Confirms web-automation and raw-API paths are both dead for auto-ordering.
 - **Only viable auto-buy path:** drive the REAL app (Play Integrity + signing handled by the genuine app) on an Android emulator with Play Services via Appium/UIAutomator — spec Section 7 option 2, a separate build. Otherwise: Mode A alert + manual tap stays the deliverable.
+
+## 2026-12-15 — Phase 3 decisions (user)
+- **User moved to Chennai.** Orders go to the Chennai address; Bangalore ("Doddakannelli") retired.
+- **Everything on the phone, nothing on the VPS** (user, overrides D1/D10/D11). Phone = CMF Phone 1 A015, Android 16, running HomeDroid (Alpine proot, sshd :8022, cloudflared, Caddy, AdGuard, HA). VPS containers blinkit_hotwheels_bot, hw_watchlist_web, hw_tailscale STOPPED 2026-12-15 (restart=no), not deleted; kuttystory containers untouched.
+- **Agent orders too** (user chose over my supervisor-only recommendation). Risk I flagged: seconds per screen vs restocks that last minutes; a wrong tap spends money. Mitigation: polling is plain code (no LLM per check); agent is invoked on restock and its money taps go through a guarded tool (lock, price cap, COD only).
+- **Agent = Antigravity CLI `agy` inside HomeDroid**, signed in on the phone by device code, not by copying the laptop token.
+- **Evolution: reuse existing** chat.sirahagents.com instance; no second install.
+- **Outage alerts: only via the agent** (user). Risk: if the phone itself dies, nothing on the phone can report it; recommended an external dead-man ping (HEALTHCHECK_URL), not the VPS.
+- Found: bot was blind ~6 days (phone reset, tailnet node offline 6d, relay outages were log-only).
+- User: "every access is approved" for the phone.
+- 2026-12-15 setup done: `agy` signed in on the phone (headless `agy -p` works in HomeDroid Alpine); Alpine adb -> 127.0.0.1:5555 authorised (each new `alpine -c` shell must `adb connect` first; proot `--kill-on-exit` kills children, so long-lived jobs need a detached proot). Laptop reaches HomeDroid only via USB forwards (LAN TCP from laptop is dropped).
+- Chennai delivery address set in all four apps (full address kept only on the phone, never in this public repo). Address tokens live in the phone config.
+- Apps: Blinkit + Zepto logged in at that address; Instamart (`in.swiggy.android.instamart`) NOT logged in; FirstCry (`fc.admin.fcexpressadmin`) at onboarding, login unverified.
+- cloudflared tunnel only serves the static `~/www` on :8080 (Caddy file_server); dashboard/ssh/adb are not public. Keep secrets out of `www`.
