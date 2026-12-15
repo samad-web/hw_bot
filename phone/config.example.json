@@ -57,9 +57,9 @@
       "name": "Hot Wheels 1995 Mazda RX-7 Die Cast Car",
       "url": "https://blinkit.com/prn/x/prid/1373839",
       "max_price": 750,
-      "max_orders": 10,
-      "priority": 1,
-      "max_qty": 5
+      "max_orders": 1,
+      "priority": 3,
+      "max_qty": 1
     },
     {
       "id": "blinkit:1454828",

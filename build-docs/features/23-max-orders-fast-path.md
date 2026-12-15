@@ -26,11 +26,11 @@ User (2026-12-16): buy as many Supra / RX-7 / M4 as possible, one order after an
 | Car | priority | max_orders | max_qty | max_price |
 |---|---|---|---|---|
 | F&F Supra 1454828 | 1 | 10 | 5 | 750 |
-| RX-7 1373839 | 1 | 10 | 5 | 750 |
+| RX-7 1373839 | 3 | 1 | 1 | 750 |
 | BMW M4 GT3 1494286 | 2 | 10 | 5 | 350 |
 | '67 Firebird 1494279 | 3 | 1 | 1 | 350 |
 
-Global caps: 31 orders, ₹20,000.
+Global caps: 31 orders, ₹20,000. 2026-12-16 user: Supra + M4 maximum; RX-7 and Firebird one car each.
 
 ## Impact map
 - `phonectl.py`: cmd_pay returns the total; check_pay cap; notify cc; cmd_done sends ORDERED; new `order` subcommand.
