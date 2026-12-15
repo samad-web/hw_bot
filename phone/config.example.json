@@ -1,7 +1,7 @@
 {
   "live": false,
-  "max_orders_total": 6,
-  "max_total_spend_inr": 3000,
+  "max_orders_total": 31,
+  "max_total_spend_inr": 20000,
   "addresses": {
     "blinkit": "<text from the app's address header>",
     "zepto": "<area name from the app's address header>",
@@ -14,8 +14,8 @@
       "pay_button": "^Place Order$",
       "cod_marker": "PAY USING\nPay on Delivery",
       "in_stock": "Add to cart",
-      "out_of_stock": "Out of stock|Coming soon|Notify me|In-stock tomorrow|Available tomorrow",
-      "settle_s": 6,
+      "out_of_stock": "Out of stock|Coming soon|Notify me|In-stock tomorrow|Available tomorrow|In-stock (from|by) .+|Available (from|by) .+",
+      "settle_s": 10,
       "total_pattern": "₹\\s*([\\d,]+(?:\\.\\d+)?)\nTOTAL",
       "cod_select_safe": true
     },
@@ -57,7 +57,9 @@
       "name": "Hot Wheels 1995 Mazda RX-7 Die Cast Car",
       "url": "https://blinkit.com/prn/x/prid/1373839",
       "max_price": 750,
-      "max_orders": 1
+      "max_orders": 10,
+      "priority": 1,
+      "max_qty": 5
     },
     {
       "id": "blinkit:1454828",
@@ -65,7 +67,9 @@
       "name": "Hot Wheels Fast & Furious Edition Toyota Supra Die Cast Car",
       "url": "https://blinkit.com/prn/x/prid/1454828",
       "max_price": 750,
-      "max_orders": 1
+      "max_orders": 10,
+      "priority": 1,
+      "max_qty": 5
     },
     {
       "id": "blinkit:1494279",
@@ -73,7 +77,9 @@
       "name": "Hot Wheels '67 Pontiac Firebird 400 Die Cast Car",
       "url": "https://blinkit.com/prn/x/prid/1494279",
       "max_price": 350,
-      "max_orders": 1
+      "max_orders": 1,
+      "priority": 3,
+      "max_qty": 1
     },
     {
       "id": "blinkit:1494286",
@@ -81,9 +87,15 @@
       "name": "Hot Wheels BMW M4 GT3 Die Cast Car",
       "url": "https://blinkit.com/prn/x/prid/1494286",
       "max_price": 350,
-      "max_orders": 1
+      "max_orders": 10,
+      "priority": 2,
+      "max_qty": 5
     }
   ],
   "round_s": 30,
-  "_cars_note": "Same id on two entries = one car listed twice by the store; they share max_orders. max_price = whole order total incl. fees."
+  "_cars_note": "Same id on two entries = one car listed twice by the store; they share max_orders. max_price = whole order total incl. fees.",
+  "cod_hours_ist": [
+    6,
+    24
+  ]
 }

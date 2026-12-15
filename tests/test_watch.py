@@ -54,6 +54,13 @@ def phone(tmp_path, monkeypatch):
     monkeypatch.setattr(watch, "check", lambda cfg, car: calls["checks"].append(car["id"]) or results.get(car["id"], "OUT_OF_STOCK"))
     monkeypatch.setattr(watch, "run_agent", lambda car: calls["agent"].append(car["id"]) or 0)
     monkeypatch.setattr(watch.pc, "notify", lambda text: calls["notify"].append(text))
+    calls["fast"] = []
+
+    def fast(cfg, car, cart_only=False):  # default: the fast path meets an unknown screen -> agent
+        calls["fast"].append((car["id"], cart_only))
+        raise watch.pc.Handoff("unknown screen")
+    monkeypatch.setattr(watch.pc, "fast_order", fast)
+    monkeypatch.setattr(watch, "cod_open", lambda cfg, now=None: True)
     cfg = {"stores": {"blinkit": STORE}, "cars": [RX7, dict(RX7, id="blinkit:2", name="BMW", url="https://blinkit.com/prn/x/prid/2")]}
     return {"cfg": cfg, "calls": calls, "results": results, "dir": tmp_path}
 
@@ -79,7 +86,7 @@ def test_ac3_agent_failure_alerts_order_by_hand(phone, monkeypatch):
     assert any("AGENT FAILED" in n for n in phone["calls"]["notify"])
 
 
-def test_ac3_unconfirmed_pay_alerts_ordering_stopped(phone, monkeypatch):
+def test_ac3_unconfirmed_pay_counts_as_ordered_and_ordering_goes_on(phone, monkeypatch):
     phone["results"]["blinkit:1373839"] = "IN_STOCK"
 
     def agent(car):
@@ -87,8 +94,11 @@ def test_ac3_unconfirmed_pay_alerts_ordering_stopped(phone, monkeypatch):
                    payment_attempt_started=car["id"])
         return 0
     monkeypatch.setattr(watch, "run_agent", agent)
-    watch.one_round(phone["cfg"], {})
-    assert any("ORDERING STOPPED" in n for n in phone["calls"]["notify"])
+    status = watch.one_round(phone["cfg"], {})
+    st = state.load(phone["dir"] / "state.json")
+    assert any("CHECK BLINKIT ORDERS NOW" in n for n in phone["calls"]["notify"])
+    assert st["payment_attempt_started"] is None and state.order_count(st, "blinkit:1373839") == 1
+    assert status["ordered"] is True  # never blocks: the next round starts straight away
 
 
 # AC4 bought cars are not checked again
@@ -129,7 +139,7 @@ def test_ac6_notify_failure_does_not_raise(phone, monkeypatch):
 
 # AC7 the prompt formats for every configured car
 def test_ac7_order_prompt_formats_with_car_fields():
-    text = (watch.Path(watch.__file__).parent / "order_prompt.md").read_text(encoding="utf-8").format(**RX7)
+    text = (watch.Path(watch.__file__).parent / "order_prompt.md").read_text(encoding="utf-8").format(**{"max_qty": 1, **RX7})
     assert "pay blinkit:1373839" in text and RX7["name"] in text and "{" not in text
 
 
@@ -156,3 +166,134 @@ def test_paused_file_skips_rounds(phone, monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         watch.main()
     assert phone["calls"]["checks"] == [] and sleeps == [10, 10]
+
+
+# ---- F23 max orders, priority, night, fast path ----
+def ok_fast(phone, monkeypatch):
+    def fast(cfg, car, cart_only=False):
+        phone["calls"]["fast"].append((car["id"], cart_only))
+        if cart_only:
+            return "CART 3"
+        state.record_order(state.load(phone["dir"] / "state.json"), car["id"], "ORD1", 500, phone["dir"] / "state.json")
+        return "ORDERED"
+    monkeypatch.setattr(watch.pc, "fast_order", fast)
+
+
+def test_f23_cars_are_checked_in_priority_order(phone):
+    a, b = phone["cfg"]["cars"]
+    phone["cfg"]["cars"] = [dict(a, priority=2), dict(b, priority=1)]
+    watch.one_round(phone["cfg"], {})
+    assert phone["calls"]["checks"] == ["blinkit:2", "blinkit:1373839"]
+
+
+def test_f23_fast_path_order_skips_agent_and_restarts_round(phone, monkeypatch):
+    ok_fast(phone, monkeypatch)
+    phone["cfg"]["cars"][0]["max_orders"] = 5
+    phone["results"]["blinkit:1373839"] = "IN_STOCK"
+    status = watch.one_round(phone["cfg"], {})
+    assert phone["calls"]["agent"] == [] and status["ordered"] is True
+    assert phone["calls"]["checks"] == ["blinkit:1373839"]  # round ended: top priority is checked again next
+
+
+def test_f23_repeat_orders_until_max_orders(phone, monkeypatch):
+    ok_fast(phone, monkeypatch)
+    phone["cfg"]["cars"] = [dict(RX7, max_orders=2)]
+    phone["results"]["blinkit:1373839"] = "IN_STOCK"
+    for _ in range(4):
+        watch.one_round(phone["cfg"], {})
+    assert state.order_count(state.load(phone["dir"] / "state.json"), "blinkit:1373839") == 2
+
+
+def test_f23_firebird_one_only(phone, monkeypatch):
+    ok_fast(phone, monkeypatch)
+    phone["cfg"]["cars"] = [dict(RX7, max_orders=1)]
+    phone["results"]["blinkit:1373839"] = "IN_STOCK"
+    for _ in range(3):
+        watch.one_round(phone["cfg"], {})
+    assert len(phone["calls"]["fast"]) == 1
+
+
+def test_f23_night_puts_in_cart_and_alerts_once(phone, monkeypatch):
+    ok_fast(phone, monkeypatch)
+    monkeypatch.setattr(watch, "cod_open", lambda cfg, now=None: False)
+    watch._night_notes.clear()
+    phone["results"]["blinkit:1373839"] = "IN_STOCK"
+    watch.one_round(phone["cfg"], {})
+    watch.one_round(phone["cfg"], {})
+    assert phone["calls"]["fast"] == [("blinkit:1373839", True)] * 2 and phone["calls"]["agent"] == []
+    notes = [n for n in phone["calls"]["notify"] if "cash on delivery is off" in n]
+    assert len(notes) == 1 and "CART 3" in notes[0]
+
+
+def test_f23_cod_hours_ist():
+    cfg = {}
+    utc_midnight = 1797292800  # 2026-12-16 00:00 UTC = 05:30 IST
+    assert not watch.cod_open(cfg, utc_midnight)  # 05:30 IST
+    assert watch.cod_open(cfg, utc_midnight + 1800)  # 06:00 IST
+    assert not watch.cod_open(cfg, utc_midnight - 5 * 3600)  # 00:30 IST
+    assert watch.cod_open(cfg, utc_midnight - 5 * 3600 - 3600)  # 23:30 IST
+
+
+def test_f23_refused_tells_user_to_pay_by_hand_no_agent(phone, monkeypatch):
+    def refused(cfg, car, cart_only=False):
+        raise watch.pc.Refused("total above cap")
+    monkeypatch.setattr(watch.pc, "fast_order", refused)
+    phone["results"]["blinkit:1373839"] = "IN_STOCK"
+    watch.one_round(phone["cfg"], {})
+    assert phone["calls"]["agent"] == [] and any("pay by hand" in n for n in phone["calls"]["notify"])
+
+
+def test_f23_cod_off_text_alerts_no_agent(phone, monkeypatch):
+    def off(cfg, car, cart_only=False):
+        raise watch.pc.CodOff("cash on delivery is not available right now")
+    monkeypatch.setattr(watch.pc, "fast_order", off)
+    phone["results"]["blinkit:1373839"] = "IN_STOCK"
+    watch.one_round(phone["cfg"], {})
+    assert phone["calls"]["agent"] == [] and any("UPI" in n for n in phone["calls"]["notify"])
+
+
+def test_f23_lock_left_from_a_crash_is_resolved_at_round_start(phone):
+    state.save(state.load(phone["dir"] / "state.json"), phone["dir"] / "state.json", payment_attempt_started="blinkit:2")
+    watch.one_round(phone["cfg"], {})
+    st = state.load(phone["dir"] / "state.json")
+    assert st["payment_attempt_started"] is None and state.order_count(st, "blinkit:2") == 1
+    assert phone["calls"]["checks"] == ["blinkit:1373839", "blinkit:2"]
+
+
+def test_f23_blind_car_alerts_once(phone):
+    phone["results"]["blinkit:2"] = "UNKNOWN"
+    status = {}
+    for _ in range(watch.BLIND_ALERT_ROUNDS + 3):
+        status = watch.one_round(phone["cfg"], status)
+    assert len([n for n in phone["calls"]["notify"] if n.startswith("BLIND")]) == 1
+
+
+def test_f23_main_skips_sleep_after_an_order(phone, monkeypatch):
+    monkeypatch.setattr(watch.pc, "load_config", lambda: phone["cfg"])
+    rounds = []
+
+    def fake_round(cfg, status):
+        rounds.append(1)
+        if len(rounds) == 3:
+            raise KeyboardInterrupt
+        return {"ordered": len(rounds) == 1}
+    sleeps = []
+    monkeypatch.setattr(watch, "one_round", fake_round)
+    monkeypatch.setattr(watch.time, "sleep", sleeps.append)
+    with pytest.raises(KeyboardInterrupt):
+        watch.main()
+    assert len(sleeps) == 1  # no sleep after round 1 (ordered), one after round 2
+
+
+def test_f23_check_reads_as_soon_as_page_loads(monkeypatch):
+    pages = iter([[], [], [{"text": RX7["name"], "desc": ""}, {"text": "", "desc": "Out of stock"}]])
+    monkeypatch.setattr(watch.pc, "adb", lambda *a, **k: "")
+    monkeypatch.setattr(watch.pc, "dump", lambda: "")
+    monkeypatch.setattr(watch.pc, "parse", lambda xml: next(pages))
+    monkeypatch.setattr(watch.time, "sleep", lambda s: None)
+    assert watch.check({"stores": {"blinkit": dict(STORE, settle_s=30)}}, RX7) == "OUT_OF_STOCK"
+
+
+def test_f23_in_stock_from_12am_reads_out_of_stock():
+    store = dict(STORE, out_of_stock=STORE["out_of_stock"] + "|In-stock (from|by) .+|Available (from|by) .+")
+    assert watch.classify(store, RX7, els(RX7["name"], "In-stock from 12 AM")) == "OUT_OF_STOCK"

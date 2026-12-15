@@ -129,10 +129,11 @@ def _config_or_none() -> dict | None:
         return None
 
 
-def guarded_tap(x: int, y: int) -> None:
-    """Tap unless the point is inside a pay button's clickable area on the screen as it is NOW."""
+def guarded_tap(x: int, y: int, els: list[dict] | None = None) -> None:
+    """Tap unless the point is inside a pay button's clickable area on the screen as it is NOW.
+    `els` lets the fast path pass the dump it made a moment ago; the agent's taps always re-dump."""
     cfg = _config_or_none()
-    for e in parse(dump()):
+    for e in (els if els is not None else parse(dump())):
         z = e["zone"]
         if is_pay_button(e, cfg) and z[0] <= x <= z[2] and z[1] <= y <= z[3]:
             raise Refused(f"that point is on the pay button '{label(e)}': only `phonectl pay <car_id>` may press it")
@@ -197,8 +198,10 @@ def check_pay(cfg: dict, car_id: str, els: list[dict]) -> dict:
             raise Refused("no ₹ amount on screen: this is not a checkout screen")
         # Largest ₹ on screen bounds the total from above: a banner can cause a refusal, never a pass.
         total = max(amounts)
-    if total > float(car["max_price"]):
-        raise Refused(f"amount on screen ₹{total:.0f} is above this car's cap ₹{car['max_price']}")
+    # max_price is per car; an order may hold up to max_qty of it, so the order total cap scales with it.
+    cap = float(car["max_price"]) * int(car.get("max_qty", 1))
+    if total > cap:
+        raise Refused(f"amount on screen ₹{total:.0f} is above this order's cap ₹{cap:.0f}")
     st = state.load(paths()["state"])
     ok, why = state.can_order(st, car_id, int(cfg["max_orders_total"]), float(cfg["max_total_spend_inr"]),
                               total, int(car.get("max_orders", 1)))
@@ -215,18 +218,20 @@ def check_pay(cfg: dict, car_id: str, els: list[dict]) -> dict:
     return {"button": buttons[0], "total": total, "state": st}
 
 
-def cmd_pay(car_id: str, dry_run: bool) -> None:
-    cfg = load_config()
+def cmd_pay(car_id: str, dry_run: bool, cfg: dict | None = None) -> float | None:
+    """Tap the pay button if every check passes. Returns the order total once tapped, None on a dry run."""
+    cfg = cfg or load_config()
     checked = check_pay(cfg, car_id, parse(dump()))
     if dry_run or not cfg.get("live", False):
         print(f"DRY RUN: all checks passed for {car_id} at ₹{checked['total']:.0f}; not tapping")
-        return
+        return None
     # Lock on disk (fsync) BEFORE the tap: a crash after this blocks every order until a human checks.
     state.save(checked["state"], paths()["state"], payment_attempt_started=car_id)
     b = checked["button"]
     adb("shell", "input", "tap", str(b["x"]), str(b["y"]))
     print(f"PAY TAPPED for {car_id} at ₹{checked['total']:.0f}. Confirm the order screen, then run "
           f"`phonectl done {car_id} <order_id> <amount>`.")
+    return checked["total"]
 
 
 def cmd_done(car_id: str, order_id: str, amount: float) -> None:
@@ -235,19 +240,178 @@ def cmd_done(car_id: str, order_id: str, amount: float) -> None:
         raise Refused(f"no payment in flight for {car_id} (in flight: {st.get('payment_attempt_started')})")
     state.record_order(st, car_id, order_id, amount, paths()["state"])
     print(f"recorded order {order_id} for {car_id}")
+    name = next((c["name"] for c in load_config().get("cars", []) if c["id"] == car_id), car_id)
+    try:
+        notify(f"ORDERED {name} for Rs {amount:.0f}, order {order_id} (cash on delivery)", cc=True)
+    except (RuntimeError, OSError) as e:  # the order is recorded; a failed alert must not undo that
+        print(f"notify failed: {e}")
 
 
-def notify(text: str) -> None:
+def notify(text: str, cc: bool = False) -> None:
+    """WhatsApp via Evolution to EVOLUTION_TO_NUMBER; with cc, also to every number in EVOLUTION_ORDER_CC."""
     env = {**load_env_file(paths()["env"]), **os.environ}
     base, key, to = (env.get(k, "") for k in ("EVOLUTION_BASE_URL", "EVOLUTION_APIKEY", "EVOLUTION_TO_NUMBER"))
     if not (base and key and to):
         raise RuntimeError("Evolution settings missing in .env")
-    body = json.dumps({"number": re.sub(r"\D", "", to), "text": text}).encode()
-    req = urllib.request.Request(base.rstrip("/") + "/send/text", data=body, method="POST",
-                                 headers={"apikey": key, "Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        if r.status not in (200, 201):
-            raise RuntimeError(f"Evolution returned HTTP {r.status}")
+    numbers = [to] + (env.get("EVOLUTION_ORDER_CC", "").split(",") if cc else [])
+    errors = []
+    for number in filter(None, (re.sub(r"\D", "", n) for n in numbers)):
+        body = json.dumps({"number": number, "text": text}).encode()
+        req = urllib.request.Request(base.rstrip("/") + "/send/text", data=body, method="POST",
+                                     headers={"apikey": key, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                if r.status not in (200, 201):
+                    errors.append(f"HTTP {r.status}")
+        except OSError as e:  # one bad recipient must not stop the others
+            errors.append(str(e))
+    if errors:
+        raise RuntimeError(f"Evolution send failed: {'; '.join(errors)}")
+
+
+# ---- Fast path: the calibrated Blinkit checkout driven in code (seconds, not the agent's minutes) ----
+QTY = re.compile(r"^quantity (\d+)$")
+COD_OFF = re.compile(r"cash on delivery is not available", re.I)
+ORDER_DONE = re.compile(r"order (placed|confirmed|received|is on the way)|arriving in|preparing your order|order id", re.I)
+ORDER_ID = re.compile(r"order\s*(?:id)?\s*[:#]?\s*(ORD[\w-]+|\d{6,})", re.I)
+
+
+class Handoff(Exception):
+    """The fast path met a screen it does not know: the agent takes over from here."""
+
+
+class CodOff(Exception):
+    """The store says cash on delivery is not available right now."""
+
+
+def find(els: list[dict], pattern: str) -> dict | None:
+    return next((e for e in els if re.search(pattern, label(e))), None)
+
+
+def wait_for(pattern: str, timeout: float = 10.0) -> list[dict]:
+    """Dump until an element matches `pattern`; Handoff if it never does."""
+    end = time.time() + timeout
+    while True:
+        try:
+            els = parse(dump())
+            if find(els, pattern):
+                return els
+        except (RuntimeError, ET.ParseError):
+            pass
+        if time.time() >= end:
+            raise Handoff(f"waited {timeout:.0f}s for {pattern!r}")
+        time.sleep(0.7)
+
+
+def tap_on(els: list[dict], pattern: str) -> None:
+    e = find(els, pattern)
+    if e is None:
+        raise Handoff(f"no {pattern!r} on screen")
+    guarded_tap(e["x"], e["y"], els)
+
+
+def qty_of(els: list[dict]) -> int | None:
+    for e in els:
+        m = QTY.match(e["desc"]) or QTY.match(e["text"])
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def set_qty(want: int, els: list[dict]) -> tuple[int, list[dict]]:
+    """On the product page: tap + until `want` or until the app stops it (stock / per-order limit)."""
+    n = qty_of(els)
+    while n is not None and n != want:
+        tap_on(els, "^Increase quantity$" if n < want else "^Decrease quantity$")
+        time.sleep(1.0)
+        els = parse(dump())
+        m = qty_of(els)
+        if m is None or m == n:  # the app refused another one: that is the most we can have
+            break
+        n = m
+    if n is None:
+        raise Handoff("no quantity stepper after Add to cart")
+    return n, els
+
+
+def fast_order(cfg: dict, car: dict, cart_only: bool = False) -> str:
+    """Product page -> max quantity -> cart -> Home address -> Pay on Delivery -> guarded pay -> record.
+    Returns 'CART <n>', 'DRY RUN', or 'ORDERED ...'. Raises Handoff, CodOff or Refused."""
+    store = cfg["stores"][car["store"]]
+    adb("shell", "input", "keyevent", "WAKEUP")
+    adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", car["url"], store["package"])
+    els = wait_for(r"^(Add to cart|Increase quantity)$", 12)
+    if not any(car["name"] in (e["text"], e["desc"]) for e in els):
+        raise Handoff("not on this car's product page")
+    if not find(els, "^Increase quantity$"):
+        tap_on(els, "^Add to cart$")
+        els = wait_for("^Increase quantity$", 6)
+    n, els = set_qty(int(car.get("max_qty", 1)), els)
+    if cart_only:
+        return f"CART {n}"
+    cart_bar = find(els, "^View cart$") or {"x": 540, "y": 2235}  # the bar is sometimes missing from dumps
+    guarded_tap(cart_bar["x"], cart_bar["y"], els)
+    els = wait_for(r"^(Select Payment Method|Choose address at next step|Place Order)$", 10)
+    if sum(1 for e in els if label(e) == "Decrease quantity") != 1:
+        raise Handoff("the cart holds other items")
+    token = (cfg.get("addresses") or {}).get(car["store"], "")
+    if not token:
+        raise Handoff(f"no address token for {car['store']} in config")
+    if find(els, "^Choose address at next step$"):
+        tap_on(els, "^Choose address at next step$")
+        tap_on(wait_for(re.escape(token), 8), re.escape(token))
+        els = wait_for(r"^(Select Payment Method|Place Order)$", 8)
+    if not re.search(store["cod_marker"], screen_text(els), re.I):
+        tap_on(els, "^Select Payment Method$")
+        els = wait_for("Bill total", 8)
+        for _ in range(4):
+            if COD_OFF.search(screen_text(els)):
+                raise CodOff("cash on delivery is not available right now")
+            if find(els, "^Pay On Delivery$"):
+                break
+            adb("shell", "input", "swipe", "540", "1700", "540", "700", "300")
+            time.sleep(0.8)
+            els = parse(dump())
+        if COD_OFF.search(screen_text(els)):
+            raise CodOff("cash on delivery is not available right now")
+        tap_on(els, "^Pay On Delivery$")
+        els = wait_for(r"^(Great, Thanks!|Place Order)$", 8)
+        if find(els, "^Great, Thanks!$"):
+            tap_on(els, "^Great, Thanks!$")
+            wait_for("^Place Order$", 6)
+    total = cmd_pay(car["id"], False, cfg)
+    if total is None:
+        return "DRY RUN"
+    return confirm_and_record(cfg, car, total, n)
+
+
+def confirm_and_record(cfg: dict, car: dict, total: float, n: int) -> str:
+    """After the pay tap: look for the confirmation, then record the order either way.
+    An unconfirmed tap still counts as ordered, so it can never be bought twice by mistake."""
+    pay_re = cfg["stores"][car["store"]]["pay_button"]
+    order_id, end = None, time.time() + 25
+    while order_id is None and time.time() < end:
+        time.sleep(2)
+        try:
+            els = parse(dump())
+        except (RuntimeError, ET.ParseError):
+            continue
+        txt = screen_text(els)
+        if ORDER_DONE.search(txt) and not find(els, pay_re):
+            m = ORDER_ID.search(txt)
+            order_id = m.group(1) if m else "app"
+    st = state.load(paths()["state"])
+    state.record_order(st, car["id"], order_id or "unconfirmed", total, paths()["state"])
+    if order_id:
+        text = f"ORDERED {n} x {car['name']} for Rs {total:.0f} (cash on delivery), order {order_id}"
+    else:
+        text = (f"CHECK BLINKIT ORDERS: Place Order was tapped for {n} x {car['name']} (Rs {total:.0f}) but no "
+                f"confirmation was seen. Counted as ordered.")
+    try:
+        notify(text, cc=True)
+    except (RuntimeError, OSError) as e:
+        print(f"notify failed: {e}")
+    return text
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -263,6 +427,7 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_parser(k)
     sub.add_parser("scroll").add_argument("direction", choices=["up", "down"])
     p = sub.add_parser("pay"); p.add_argument("car_id"); p.add_argument("--dry-run", action="store_true")
+    p = sub.add_parser("order"); p.add_argument("car_id"); p.add_argument("--cart-only", action="store_true")
     p = sub.add_parser("done"); p.add_argument("car_id"); p.add_argument("order_id"); p.add_argument("amount", type=float)
     sub.add_parser("notify").add_argument("text")
     a = ap.parse_args(argv)
@@ -281,10 +446,16 @@ def main(argv: list[str] | None = None) -> int:
             adb("shell", "input", "swipe", "540", y1, "540", y2, "300")
         elif a.cmd == "pay": cmd_pay(a.car_id, a.dry_run)
         elif a.cmd == "done": cmd_done(a.car_id, a.order_id, a.amount)
+        elif a.cmd == "order":
+            cfg = load_config()
+            print(fast_order(cfg, find_car(cfg, a.car_id), a.cart_only))
         elif a.cmd == "notify": notify(a.text)
     except Refused as e:
         print(f"REFUSED: {e}")
         return 2
+    except (Handoff, CodOff) as e:
+        print(f"STOPPED: {e}")
+        return 3
     except (RuntimeError, subprocess.TimeoutExpired, OSError, ValueError, KeyError) as e:
         print(f"ERROR: {e}")
         return 1

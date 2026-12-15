@@ -106,3 +106,6 @@ Live verification: four consecutive cycles, both cars correctly OUT_OF_STOCK, no
 
 ## 2026-12-15 — feat(phonectl): calibrated Blinkit COD checkout, guarded pay zones, live
 - Blinkit pay_button/cod_marker/total_pattern calibrated; COD row selectable only where calibrated; taps refused inside any pay button's zone; agent prompt now selects Pay on Delivery and calls the guarded `pay`. Dry run passed; phone config switched live.
+
+## 2026-12-16 — feat(max-orders): repeat orders at max quantity, fast code checkout, night mode, brother alert
+- Code fast path for Blinkit checkout (agent is fallback), priority order, immediate re-check after an order, COD night window handling, unconfirmed tap counts as ordered, BLIND alert, adaptive page read, ORDERED copied to EVOLUTION_ORDER_CC.

@@ -118,3 +118,13 @@ Extracted Blinkit.apk (user-supplied, their own account). Findings:
 - Dry run 2026-12-15 (live false, test car Frendo 690159): agent passed in 168 s, `pay` said DRY RUN at ₹263, no lock, no order; cart emptied after. Then LIVE: live true, the 4 cars, caps 6 orders / ₹3000.
 - Known limit: ~3 min per agent order; a restock that sells out faster is lost. Candidate next step: a code fast path (watcher drives the calibrated flow itself, agent only as fallback).
 - Phone must have NO screen lock and stay plugged in (stay_on_while_plugged_in=7); a PIN/pattern lock blinds the watcher and the agent. Wireless adb (5555) is lost on reboot: run phone/deploy.sh over USB after any reboot.
+
+## 2026-12-16 — Max orders (user, while away: "do not depend on me")
+- Supra + RX-7 priority 1, M4 priority 2: up to 10 orders each, up to 5 per order (the app caps at stock "N left"). Global caps 31 orders / ₹20,000 (my pick for "maximum"; lower it in phone config.json if needed).
+- Firebird: one order of one, ever. STH cannot be verified from a Blinkit listing (stock photos, same SKU), so it is a single blind buy.
+- Brother gets ORDERED messages via `EVOLUTION_ORDER_CC` in the phone .env. Number NOT given yet.
+- One phone = one checkout at a time; "parallel" is done as: max quantity per order + immediate re-check in priority order (~30 s per order in code vs 168 s for the agent).
+- Changed: an unconfirmed pay tap now counts as ordered instead of stopping all ordering (user unavailable; COD means no money moved upfront; counting prevents a duplicate).
+- Found: Blinkit has NO COD 00:00-06:00 ("Cash on delivery is not available between 12:00 AM and 6:00 AM"). At night the bot carts the car and alerts; orders at 06:00. Paying at night would need Blinkit Money (prepaid, user decision; D29 says COD only).
+- Found: Supra + RX-7 pages said "In-stock from 12 AM" on 2026-12-16 00:05. That wording read as UNKNOWN; now out of stock.
+- Research: no published Blinkit rate limit or bot block found (Reddit/web, 2026-12-16). The real limits seen: per-item quantity = stock left, COD night window.

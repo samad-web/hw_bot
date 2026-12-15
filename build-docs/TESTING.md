@@ -146,3 +146,9 @@ with a saved address exists, which is the expected pre-login state.
 - 145 passed (pytest -q). New: total_pattern beats recommendation ₹, over-cap/missing total/wrong car refused, tap inside the Place Order zone refused, stale index refused, COD row tappable only in a calibrated package.
 - Gaps found and fixed: plain tap on "Pay On Delivery" was unguarded (COD_WORDS); tap on the ₹ inside the Place Order button was unguarded (clickable zones, fresh dump per tap); largest ₹ on screen was a recommendation (total_pattern).
 - Real phone dry run: agent rc 0 in 168 s, DRY RUN at ₹263, notify sent, no lock, no order.
+
+## F23 max orders + fast path (2026-12-16)
+- 169 passed. New: tests/test_fast_order.py (11; scripted fake Blinkit app with the real labels) + 14 `test_f23_*` in test_watch.py.
+- Fixture bugs fixed in the test, not the code: an unescaped `&` in the fake XML; a fixed fake bill that did not follow quantity.
+- Changed tests: refusal text "this order's cap"; "ORDERING STOPPED" test now asserts that an unconfirmed tap counts as ordered (deliberate behaviour change).
+- Real phone (test item Frendo, live off, 00:30 IST): product page → qty 3 → cart → payment list → CodOff detected, 71 s cold, 15 s warm after reusing screen reads. Cart emptied after. Steps after COD selection were calibrated 2026-12-15.

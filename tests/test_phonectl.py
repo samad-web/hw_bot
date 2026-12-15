@@ -126,7 +126,7 @@ def test_ac3_unknown_car_refuses(phone):
 def test_ac3_over_price_cap_refuses(phone):
     phone["cfg"]["cars"][0]["max_price"] = 200
     save_cfg(phone)
-    refuses(phone, "above this car's cap")
+    refuses(phone, "above this order's cap")
 
 
 def test_ac3_no_amount_on_screen_refuses(phone):
@@ -274,7 +274,7 @@ def test_cal_total_line_used_not_recommendation_prices(blinkit):
 
 def test_cal_total_over_cap_refuses(blinkit):
     blinkit["xml"] = BL_CHECKOUT.replace("₹193", "₹451")
-    refuses(blinkit, "above this car's cap")
+    refuses(blinkit, "above this order's cap")
 
 
 def test_cal_missing_total_refuses(blinkit):
