@@ -68,7 +68,7 @@ class FakeBlinkit:
             self.page, self.addr_step = "cart", False
         elif lab == "Select Payment Method":
             self.page = "payments"
-        elif lab == "Pay On Delivery" and self.cod:
+        elif lab == "Pay on Delivery" and self.page == "payments" and self.cod:  # "Pay On Delivery" is a dead heading
             self.page = "gift"
         elif lab == "Great, Thanks!":
             self.page = "checkout"
@@ -188,3 +188,20 @@ def test_f23_notify_cc_reaches_brother_only_for_orders(tmp_path, monkeypatch):
     phonectl.notify("RESTOCK")
     phonectl.notify("ORDERED", cc=True)
     assert to == ["911111", "911111", "912222", "3333"]
+
+
+def test_f24_cold_app_start_drops_links_until_loaded(app, monkeypatch):
+    real, starts = phonectl.adb, []
+
+    def cold(*args, timeout=15):
+        if args[:3] == ("shell", "am", "start"):
+            starts.append(args[6])
+            if len(starts) < 4:
+                return ""  # the app shows its home page instead
+        return real(*args, timeout=timeout)
+    monkeypatch.setattr(phonectl, "adb", cold)
+    app["fake"].page = "gift"
+    clock = iter(range(0, 10_000))
+    monkeypatch.setattr(phonectl.time, "time", lambda: next(clock))
+    assert phonectl.fast_order(app["cfg"], CAR).startswith("ORDERED") and len(set(starts)) == 4
+    assert all(u.endswith("/prid/1454828") for u in starts)  # same product, never the same link twice

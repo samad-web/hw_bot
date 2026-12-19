@@ -130,3 +130,12 @@ Extracted Blinkit.apk (user-supplied, their own account). Findings:
 - Research: no published Blinkit rate limit or bot block found (Reddit/web, 2026-12-16). The real limits seen: per-item quantity = stock left, COD night window.
 - 2026-12-16 user changed limits: Supra (priority 1) and M4 (priority 2) maximum = 10 orders x up to 5; RX-7 ONE car only (1 order, qty 1); Firebird ONE (the STH hope). Applied live on the phone.
 - 2026-12-16 user updated the Blinkit Home address (new street, confirmed correct) and set its receiver phone to the brother's number. Area token "Chromepet" unchanged; Home is the only Chromepet address. Full address stays off this public repo.
+
+## 2026-12-19 — Control page, web stock, friends' site (user: "complete everything", no real orders without them)
+- Stock is read from the public web page for the home location (no screen). The app is opened only to order, or when the web refuses. Replaces "read from the app".
+- Friends get alerts only; the bot never orders for them (one account, owner's risk). See F25.
+- The old "no WhatsApp for outages" rule stands for network trouble; a lost adb link or a screen lock does alert once, because it means the bot cannot order.
+- Home Assistant is the keep-alive. Why: it is one of two apps HomeDroid restarts by itself.
+- The RX-7 order of 2026-12-16 (₹313) was real and delivered (checked in Blinkit's order history), so "one only" is used up.
+- Blinkit payment list: "Pay On Delivery" is a dead heading; the row is "Pay on Delivery".
+- Open: the phone has a screen lock (bot cannot order until it is None); Home Assistant has no owner account yet (anyone on the Wi-Fi can claim it); Evolution key still to be rotated.

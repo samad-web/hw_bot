@@ -15,16 +15,22 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import panel  # noqa: E402
 import phonectl as pc  # noqa: E402
 import state  # noqa: E402
+import stock  # noqa: E402
 
 AGY = os.environ.get("AGY", "/root/.local/bin/agy")
 AGENT_TIMEOUT_S = 600
 MIN_ROUND_S = 20  # project floor: never hit a store more often than once per 20 s per car
 BLIND_ALERT_ROUNDS = 15  # a car unreadable this many rounds in a row gets one alert
+WEB_RETRY_S = 600  # after a refused page request, read from the app this long before trying the web again
+RETRY_ORDER_S = 300  # after a failed attempt, leave that car alone this long (no alert or agent loop)
 NIGHT_NOTE_S = 1800  # at night, repeat the "in stock, COD off" alert for a car at most every 30 min
 IST = 5 * 3600 + 1800
 _night_notes: dict[str, float] = {}
+_failed: dict[str, float] = {}
+_web_retry_at = 0.0
 
 
 def classify(store: dict, car: dict, els: list[dict]) -> str:
@@ -32,7 +38,7 @@ def classify(store: dict, car: dict, els: list[dict]) -> str:
     # Blinkit puts the title and stock line in content-desc, not text: read both.
     texts = [e["text"] for e in els] + [e["desc"] for e in els]
     if car["name"] not in texts:
-        return "UNKNOWN"
+        return "LOCKED" if "Lock screen" in texts else "UNKNOWN"
     if any(re.fullmatch(store["out_of_stock"], t, re.I) for t in texts):
         return "OUT_OF_STOCK"
     if any(re.fullmatch(store["in_stock"], t, re.I) for t in texts):
@@ -41,17 +47,37 @@ def classify(store: dict, car: dict, els: list[dict]) -> str:
 
 
 def check(cfg: dict, car: dict) -> str:
+    """Stock at home from the product page (no screen needed); from the app if the web refuses."""
+    global _web_retry_at
+    home, prid = cfg.get("home"), stock.PRID.search(car["url"])
+    if home and prid and time.time() >= _web_retry_at:
+        try:
+            return "IN_STOCK" if stock.fetch(prid.group(1), home["lat"], home["lon"])["in_stock"] else "OUT_OF_STOCK"
+        except stock.Unreadable as exc:
+            _web_retry_at = time.time() + WEB_RETRY_S
+            print(f"web check {car['id']} failed: {exc}; reading from the app", flush=True)
+    if panel.hold_active():
+        raise RuntimeError("control page in use, screen left alone")
+    return app_check(cfg, car)
+
+
+def app_check(cfg: dict, car: dict) -> str:
     store = cfg["stores"][car["store"]]
     pc.adb("shell", "input", "keyevent", "WAKEUP")
-    pc.adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", car["url"], store["package"])
-    # Read as soon as the page is there instead of a fixed wait; settle_s is now the most we wait.
-    end = time.time() + store.get("settle_s", 10)
-    time.sleep(1.5)
-    while True:
-        result = classify(store, car, pc.parse(pc.dump()))
-        if result != "UNKNOWN" or time.time() >= end:
-            return result
-        time.sleep(1)
+    pc.adb("shell", "wm", "dismiss-keyguard")  # clears a swipe lock; a PIN or fingerprint lock stays
+    for _ in range(3):  # a freshly started app drops the link until it has loaded: send it again
+        pc.open_product(store, car["url"])
+        # Read as soon as the page is there; settle_s is the most we wait per try.
+        end = time.time() + store.get("settle_s", 10)
+        time.sleep(1.5)
+        while True:
+            result = classify(store, car, pc.parse(pc.dump()))
+            if result in ("IN_STOCK", "OUT_OF_STOCK", "LOCKED"):
+                return result
+            if time.time() >= end:
+                break
+            time.sleep(1)
+    return result
 
 
 def cod_open(cfg: dict, now: float | None = None) -> bool:
@@ -71,6 +97,36 @@ def resolve_lock(cfg: dict, why: str) -> None:
     state.record_order(st, car_id, "unconfirmed", float(car.get("max_price", 0)), path)
     safe_notify(f"CHECK BLINKIT ORDERS NOW: Place Order was tapped for {car.get('name', car_id)} ({why}) but never "
                 f"confirmed. Counted as ordered, so it is not bought twice.")
+
+
+def cannot_order() -> str:
+    """Why the app cannot be driven right now, or '' when it can. Stock checks go on either way."""
+    try:
+        policy = pc.adb("shell", "dumpsys", "window", "policy")
+    except (RuntimeError, subprocess.TimeoutExpired, OSError):
+        return "the phone was restarted or lost its control link; connect it to the laptop and run phone/deploy.sh"
+    return "the phone has a screen lock (PIN or fingerprint); set Screen lock to None" if "secure=true" in policy else ""
+
+
+def buy(cfg: dict, car: dict) -> bool:
+    """Confirm in the app what the web said, then order. A failed try is not repeated for 5 minutes."""
+    if time.time() - _failed.get(car["id"], 0) < RETRY_ORDER_S:
+        return False
+    if cfg.get("home"):
+        try:
+            seen = app_check(cfg, car)
+        except (RuntimeError, subprocess.TimeoutExpired, OSError) as exc:
+            seen = f"ERROR {exc}"
+        print(f"{car['id']}: web says in stock, app says {seen}", flush=True)
+        if seen == "LOCKED":
+            safe_notify(f"IN STOCK: {car['name']}, but the phone is LOCKED so the bot cannot order. Order by hand NOW.")
+        if seen in ("LOCKED", "OUT_OF_STOCK"):
+            _failed[car["id"]] = time.time()
+            return False
+    done = order(cfg, car)
+    if not done:
+        _failed[car["id"]] = time.time()
+    return done
 
 
 def order(cfg: dict, car: dict) -> bool:
@@ -127,6 +183,10 @@ def one_round(cfg: dict, status: dict) -> dict:
     resolve_lock(cfg, "found at the start of a round")
     status["ordered"] = False
     for car in sorted(cfg["cars"], key=lambda c: c.get("priority", 99)):
+        if pc.is_off():
+            break
+        if not car.get("enabled", True):
+            continue
         st = state.load(pc.paths()["state"])
         if state.is_bought(st, car["id"], int(car.get("max_orders", 1))):
             continue
@@ -144,7 +204,7 @@ def one_round(cfg: dict, status: dict) -> dict:
         if status[car["url"]]["bad_streak"] == BLIND_ALERT_ROUNDS:
             safe_notify(f"BLIND: {car['name']} could not be read for {BLIND_ALERT_ROUNDS} rounds ({result}). "
                         f"The listing may have changed.")
-        if result == "IN_STOCK" and order(cfg, car):
+        if result == "IN_STOCK" and buy(cfg, car):
             status["ordered"] = True
             break
     status["round_ts"] = int(time.time())
@@ -154,13 +214,18 @@ def one_round(cfg: dict, status: dict) -> dict:
 
 def main() -> None:
     status: dict = {}
+    blocked = ""
     safe_notify("hw-bot watcher started on the phone.")
     while True:
         started = time.time()
-        if (pc.HOME / "paused").exists():  # touch phone/paused to use the phone by hand; delete to resume
+        if pc.is_off():
             time.sleep(10)
             continue
+        was_blocked, blocked = blocked, cannot_order()
+        if blocked and blocked != was_blocked:
+            safe_notify(f"Stock is still watched, but the bot cannot order: {blocked}.")
         cfg = pc.load_config()  # re-read every round: car list edits apply without a restart
+        status["cannot_order"] = blocked
         status = one_round(cfg, status)
         if status.get("ordered"):
             continue  # bought one: look again right away, top priority first
@@ -168,4 +233,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    panel.start()
     main()

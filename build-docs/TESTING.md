@@ -152,3 +152,17 @@ with a saved address exists, which is the expected pre-login state.
 - Fixture bugs fixed in the test, not the code: an unescaped `&` in the fake XML; a fixed fake bill that did not follow quantity.
 - Changed tests: refusal text "this order's cap"; "ORDERING STOPPED" test now asserts that an unconfirmed tap counts as ordered (deliberate behaviour change).
 - Real phone (test item Frendo, live off, 00:30 IST): product page → qty 3 → cart → payment list → CodOff detected, 71 s cold, 15 s warm after reusing screen reads. Cart emptied after. Steps after COD selection were calibrated 2026-12-15.
+
+## F24 control page, web stock, keep-alive (2026-12-19)
+- 230 passed (full suite). New: tests/test_panel.py, tests/test_stock.py, `test_f24_*` in test_watch.py and test_fast_order.py.
+- Test corrected: the fake Blinkit treated the "Pay On Delivery" heading as the button, so the tests passed while the real checkout stalled. The fake now matches the real screen, where only the "Pay on Delivery" row works.
+- Phone, cold start dry run (Frendo x2, live off): product -> cart -> Home -> COD -> all pay checks passed at ₹452, not tapped, 40 s. Cart emptied, checked empty.
+- Phone, screen off (Dozing before and after): all 4 cars read from the web in 2.4 s.
+- Phone, keep-alive: bot killed, Home Assistant restarted; bot back 24 s later, one copy, still switched off.
+- Phone, control page: shows OFF and the cars; a foreign Origin and a wrong Host get 403.
+- Not tested: a real order since these changes; a full phone reboot; Android killing HomeDroid itself.
+
+## F25 friends' site (2026-12-19)
+- tests/test_friends.py and `test_f25_*` in test_panel.py pass (part of the 230).
+- Public site on the phone, temporary friend: login, location (Bangalore), bad link refused, car added, first scout read within 140 s, alerts off, remove, delete; a foreign Origin gets 403; after removal the old login gets 401. Test friend deleted.
+- Not tested live: a real WhatsApp to a friend (only with WhatsApp faked), the UPI button opening a UPI app.

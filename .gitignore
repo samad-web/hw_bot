@@ -33,3 +33,11 @@ phone/config.json
 phone/state.json*
 phone/screen.json
 phone/.env
+phone/paused
+phone/hold
+phone/status.json
+phone/friends.json
+phone/scout/
+phone/site_url
+phone/*.pid
+phone/logs/

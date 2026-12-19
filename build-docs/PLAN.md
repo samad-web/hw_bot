@@ -169,5 +169,7 @@ F13 gates everything: a store that fails it is dropped or made alert-only before
 1. F20 `phonectl` + guard (lock, caps, COD, address) — tests first.
 2. F21 `phone_watch.py` for Blinkit app (share-link deep links) -> alert-only -> agent order dry run (stops at guard) -> live.
 3. F22 supervisor cron + `notify`.
+4. F24 control page, screen-off stock, keep-alive (built 2026-12-19).
+5. F25 friends' site, alert only (built 2026-12-19).
 4. Zepto, Instamart, FirstCry adapters (F13–F16 rules), one at a time.
 5. VPS containers stopped (restart=no); removed only on user request.

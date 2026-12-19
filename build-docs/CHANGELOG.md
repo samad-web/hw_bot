@@ -109,3 +109,8 @@ Live verification: four consecutive cycles, both cars correctly OUT_OF_STOCK, no
 
 ## 2026-12-16 — feat(max-orders): repeat orders at max quantity, fast code checkout, night mode, brother alert
 - Code fast path for Blinkit checkout (agent is fallback), priority order, immediate re-check after an order, COD night window handling, unconfirmed tap counts as ordered, BLIND alert, adaptive page read, ORDERED copied to EVOLUTION_ORDER_CC.
+
+## 2026-12-19 — feat(control-page), feat(friends-site)
+- Control page on the phone: on/off switch, car list, home location, friends. Screen-off stock checks from the web. Keep-alive through Home Assistant. One alert when ordering is impossible.
+- Friends' site: personal login links, own location and cars, WhatsApp alerts, optional UPI donation.
+- Fixed: checkout tapped the "Pay On Delivery" heading instead of the row, so a cold checkout never finished in code; product links were ignored after a cold app start.

@@ -1,0 +1,14 @@
+# Home Assistant package (D35): HomeDroid starts Home Assistant by itself, and this starts the bot.
+# run.sh exits at once when a copy is already running.
+shell_command:
+  hw_bot: "nohup setsid sh /root/hw/phone/run.sh >/dev/null 2>&1 </dev/null &"
+automation:
+  - id: hw_bot_keepalive
+    alias: Hot Wheels bot keep-alive
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: time_pattern
+        minutes: "/5"
+    actions:
+      - action: shell_command.hw_bot

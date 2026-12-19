@@ -1,5 +1,10 @@
 # ARCHITECTURE
 
+## Phone runtime (current, 2026-12-19)
+- Home Assistant (started by HomeDroid) -> `run.sh` -> `watch.py` (watcher + control page :8099) and `friends.py` (:8098 + Cloudflare tunnel).
+- `stock.py` reads the web for both. Only `phonectl.cmd_pay` can press the pay button, and only `watch.py` (or its agent) calls it.
+- The sections below describe the earlier web/VPS bot.
+
 ## Process model
 One Python process, one Playwright persistent browser context, one page, reused for the whole run. Docker (`restart: unless-stopped`) is the only supervisor. No threads, no asyncio, no scheduler library — the main loop is `while True: check; sleep(interval ± jitter)`.
 

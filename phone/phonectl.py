@@ -110,6 +110,11 @@ def load_config() -> dict:
     return json.loads(paths()["config"].read_text(encoding="utf-8"))
 
 
+def is_off() -> bool:
+    """The user's off switch (control page, or `touch paused`): no checking and no paying."""
+    return (HOME / "paused").exists()
+
+
 def is_pay_button(e: dict, cfg: dict | None = None) -> bool:
     lab = label(e)
     stores = (cfg or {}).get("stores", {}).values()
@@ -155,7 +160,8 @@ def cmd_tap(target: str) -> None:
             raise Refused(f"no element {target} on the last screen; run `screen` again")
         guarded_tap(els[int(target)]["x"], els[int(target)]["y"])
         return
-    hits = [e for e in parse(dump()) if re.search(target, label(e), re.I)]
+    els = parse(dump())
+    hits = [e for e in els if re.search(target, label(e))] or [e for e in els if re.search(target, label(e), re.I)]
     if not hits:
         raise Refused(f"nothing on screen matches {target!r}")
     guarded_tap(hits[0]["x"], hits[0]["y"])
@@ -179,6 +185,8 @@ def find_car(cfg: dict, car_id: str) -> dict:
 
 def check_pay(cfg: dict, car_id: str, els: list[dict]) -> dict:
     """Every condition for the money tap. Returns the one pay button, or raises Refused."""
+    if is_off():
+        raise Refused("the watcher is switched off")
     car = find_car(cfg, car_id)
     store_name = car["store"]
     store = cfg.get("stores", {}).get(store_name) or {}
@@ -250,12 +258,18 @@ def cmd_done(car_id: str, order_id: str, amount: float) -> None:
 def notify(text: str, cc: bool = False) -> None:
     """WhatsApp via Evolution to EVOLUTION_TO_NUMBER; with cc, also to every number in EVOLUTION_ORDER_CC."""
     env = {**load_env_file(paths()["env"]), **os.environ}
-    base, key, to = (env.get(k, "") for k in ("EVOLUTION_BASE_URL", "EVOLUTION_APIKEY", "EVOLUTION_TO_NUMBER"))
-    if not (base and key and to):
+    numbers = [env.get("EVOLUTION_TO_NUMBER", "")] + (env.get("EVOLUTION_ORDER_CC", "").split(",") if cc else [])
+    whatsapp([n for n in (re.sub(r"\D", "", n) for n in numbers) if n], text)
+
+
+def whatsapp(numbers: list[str], text: str) -> None:
+    """Send from the user's WhatsApp (Evolution instance) to each number; digits with country code."""
+    env = {**load_env_file(paths()["env"]), **os.environ}
+    base, key = env.get("EVOLUTION_BASE_URL", ""), env.get("EVOLUTION_APIKEY", "")
+    if not (base and key and numbers):
         raise RuntimeError("Evolution settings missing in .env")
-    numbers = [to] + (env.get("EVOLUTION_ORDER_CC", "").split(",") if cc else [])
     errors = []
-    for number in filter(None, (re.sub(r"\D", "", n) for n in numbers)):
+    for number in numbers:
         body = json.dumps({"number": number, "text": text}).encode()
         req = urllib.request.Request(base.rstrip("/") + "/send/text", data=body, method="POST",
                                      headers={"apikey": key, "Content-Type": "application/json"})
@@ -334,13 +348,26 @@ def set_qty(want: int, els: list[dict]) -> tuple[int, list[dict]]:
     return n, els
 
 
+def open_product(store: dict, url: str) -> None:
+    """Open a product page in the app. The slug changes every time: Blinkit ignores a link identical to
+    the one that started it, and stays on its home page."""
+    url = re.sub(r"/prn/[^/]+/", f"/prn/x{time.time_ns()}/", url)
+    adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, store["package"])
+
+
 def fast_order(cfg: dict, car: dict, cart_only: bool = False) -> str:
     """Product page -> max quantity -> cart -> Home address -> Pay on Delivery -> guarded pay -> record.
     Returns 'CART <n>', 'DRY RUN', or 'ORDERED ...'. Raises Handoff, CodOff or Refused."""
     store = cfg["stores"][car["store"]]
     adb("shell", "input", "keyevent", "WAKEUP")
-    adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", car["url"], store["package"])
-    els = wait_for(r"^(Add to cart|Increase quantity)$", 12)
+    for attempt in range(5):  # a freshly started app shows its home page and drops links until it has loaded
+        open_product(store, car["url"])
+        try:
+            els = wait_for(r"^(Add to cart|Increase quantity)$", 7)
+            break
+        except Handoff:
+            if attempt == 4:
+                raise
     if not any(car["name"] in (e["text"], e["desc"]) for e in els):
         raise Handoff("not on this car's product page")
     if not find(els, "^Increase quantity$"):
@@ -367,14 +394,14 @@ def fast_order(cfg: dict, car: dict, cart_only: bool = False) -> str:
         for _ in range(4):
             if COD_OFF.search(screen_text(els)):
                 raise CodOff("cash on delivery is not available right now")
-            if find(els, "^Pay On Delivery$"):
+            if find(els, "^Pay on Delivery$"):  # the row; "Pay On Delivery" is its dead heading
                 break
             adb("shell", "input", "swipe", "540", "1700", "540", "700", "300")
             time.sleep(0.8)
             els = parse(dump())
         if COD_OFF.search(screen_text(els)):
             raise CodOff("cash on delivery is not available right now")
-        tap_on(els, "^Pay On Delivery$")
+        tap_on(els, "^Pay on Delivery$")
         els = wait_for(r"^(Great, Thanks!|Place Order)$", 8)
         if find(els, "^Great, Thanks!$"):
             tap_on(els, "^Great, Thanks!$")

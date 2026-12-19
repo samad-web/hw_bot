@@ -8,7 +8,7 @@ User (2026-12-16): buy as many Supra / RX-7 / M4 as possible, one order after an
   1. product page; "Add to cart";
   2. "Increase quantity" until `max_qty`, or until the app stops it (stock "N left" or a per-order limit);
   3. "View cart"; exactly one stepper in the cart, else hand off;
-  4. Home address (address token) if asked; "Select Payment Method" → scroll → "Pay On Delivery" → "Great, Thanks!";
+  4. Home address (address token) if asked; "Select Payment Method" → scroll → the "Pay on Delivery" row (not its "Pay On Delivery" heading) → "Great, Thanks!";
   5. guarded `cmd_pay`, then `confirm_and_record`.
   - Unknown screen → `Handoff` → the agent (old path) takes over. COD unavailable → `CodOff`.
 - Every pay check still runs in `check_pay`. Order total cap = `max_price × max_qty` (per-car price, per-order quantity).

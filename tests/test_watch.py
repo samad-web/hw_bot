@@ -61,6 +61,8 @@ def phone(tmp_path, monkeypatch):
         raise watch.pc.Handoff("unknown screen")
     monkeypatch.setattr(watch.pc, "fast_order", fast)
     monkeypatch.setattr(watch, "cod_open", lambda cfg, now=None: True)
+    monkeypatch.setattr(watch, "cannot_order", lambda: "")
+    watch._failed.clear()
     cfg = {"stores": {"blinkit": STORE}, "cars": [RX7, dict(RX7, id="blinkit:2", name="BMW", url="https://blinkit.com/prn/x/prid/2")]}
     return {"cfg": cfg, "calls": calls, "results": results, "dir": tmp_path}
 
@@ -219,6 +221,7 @@ def test_f23_night_puts_in_cart_and_alerts_once(phone, monkeypatch):
     watch._night_notes.clear()
     phone["results"]["blinkit:1373839"] = "IN_STOCK"
     watch.one_round(phone["cfg"], {})
+    watch._failed.clear()  # the next try, 5 minutes later
     watch.one_round(phone["cfg"], {})
     assert phone["calls"]["fast"] == [("blinkit:1373839", True)] * 2 and phone["calls"]["agent"] == []
     notes = [n for n in phone["calls"]["notify"] if "cash on delivery is off" in n]
@@ -291,9 +294,83 @@ def test_f23_check_reads_as_soon_as_page_loads(monkeypatch):
     monkeypatch.setattr(watch.pc, "dump", lambda: "")
     monkeypatch.setattr(watch.pc, "parse", lambda xml: next(pages))
     monkeypatch.setattr(watch.time, "sleep", lambda s: None)
-    assert watch.check({"stores": {"blinkit": dict(STORE, settle_s=30)}}, RX7) == "OUT_OF_STOCK"
+    assert watch.app_check({"stores": {"blinkit": dict(STORE, settle_s=30)}}, RX7) == "OUT_OF_STOCK"
 
 
 def test_f23_in_stock_from_12am_reads_out_of_stock():
     store = dict(STORE, out_of_stock=STORE["out_of_stock"] + "|In-stock (from|by) .+|Available (from|by) .+")
     assert watch.classify(store, RX7, els(RX7["name"], "In-stock from 12 AM")) == "OUT_OF_STOCK"
+
+
+
+# ---- F24 stock from the web, app only to order ----
+HOME_CFG = {"home": {"lat": 12.95, "lon": 80.14}, "stores": {"blinkit": STORE}}
+
+
+@pytest.fixture
+def web_stock(monkeypatch):
+    monkeypatch.setattr(watch, "_web_retry_at", 0.0)
+    monkeypatch.setattr(watch, "app_check", lambda cfg, car: "FROM_APP")
+
+    def use(result):
+        def fetch(prid, lat, lon):
+            assert (prid, lat, lon) == ("1373839", 12.95, 80.14)
+            if isinstance(result, Exception):
+                raise result
+            return {"in_stock": result}
+        monkeypatch.setattr(watch.stock, "fetch", fetch)
+    return use
+
+
+def test_f24_stock_is_read_from_the_web(web_stock):
+    web_stock(True)
+    assert watch.check(HOME_CFG, RX7) == "IN_STOCK"
+    web_stock(False)
+    assert watch.check(HOME_CFG, RX7) == "OUT_OF_STOCK"
+
+
+def test_f24_web_refusal_falls_back_to_the_app_and_backs_off(web_stock, monkeypatch):
+    web_stock(watch.stock.Unreadable("403"))
+    assert watch.check(HOME_CFG, RX7) == "FROM_APP"
+    web_stock(AssertionError("must not ask again yet"))
+    assert watch.check(HOME_CFG, RX7) == "FROM_APP"
+
+
+@pytest.mark.parametrize("app,ordered,alert", [("IN_STOCK", 1, None), ("OUT_OF_STOCK", 0, None), ("LOCKED", 0, "LOCKED")])
+def test_f24_app_must_agree_before_ordering(phone, monkeypatch, app, ordered, alert):
+    tried = []
+    monkeypatch.setattr(watch, "app_check", lambda cfg, car: app)
+    monkeypatch.setattr(watch, "order", lambda cfg, car: tried.append(1) or False)
+    for _ in range(3):  # a failed try is not repeated straight away
+        assert watch.buy(HOME_CFG, RX7) is False
+    assert len(tried) == ordered
+    assert [alert in n for n in phone["calls"]["notify"]] == ([True] if alert else [])
+
+
+def test_f24_screen_lock_alerts_once(phone, monkeypatch):
+    monkeypatch.setattr(watch.pc, "load_config", lambda: phone["cfg"])
+    monkeypatch.setattr(watch, "cannot_order", lambda: "the phone has a screen lock")
+    rounds = []
+
+    def fake_round(cfg, status):
+        rounds.append(1)
+        if len(rounds) == 3:
+            raise KeyboardInterrupt
+        return {"ordered": True}
+    monkeypatch.setattr(watch, "one_round", fake_round)
+    with pytest.raises(KeyboardInterrupt):
+        watch.main()
+    assert len([n for n in phone["calls"]["notify"] if "screen lock" in n]) == 1
+
+
+@pytest.mark.parametrize("out,says", [("secure=true showing=false", "screen lock"), ("secure=false", ""), (None, "restarted")])
+def test_f24_cannot_order_reasons(monkeypatch, out, says):
+    monkeypatch.undo()  # the real function, not the fixture's stub
+
+    def adb(*args, timeout=15):
+        if out is None:
+            raise RuntimeError("device offline")
+        return out
+    monkeypatch.setattr(watch.pc, "adb", adb)
+    got = watch.cannot_order()
+    assert says in got and bool(got) == bool(says)
